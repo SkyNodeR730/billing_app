@@ -1,0 +1,20 @@
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "billing_app"
+version = "0.0.1"
+description = "ERPNext v15 Billing Notification and Grace Period Lockout App"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Sikandar", email = "your.email@example.com" }
+]
+dependencies = []
+
+[tool.flit.sdist]
+exclude = [
+    ".github",
+    ".gitignore"
+]

@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Grace Period · Coca-Cola Distributor</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<style>
+/* ========= RESET ========= */
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --coke-red: #e4002b;
+  --coke-red-deep: #b3001f;
+  --coke-red-light: #ff4d6d;
+  --coke-ink: #2d0a0a;
+  --coke-muted: #7a4a4a;
+  --coke-line: #f0c0c8;
+  --coke-paper: #fff9f9;
+  --radius: 16px;
+}
+
+html, body {
+  height: 100%;
+  font-family: 'Inter', sans-serif;
+  color: var(--coke-ink);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* ========= BACKGROUND: INDEX PAGE IN IFRAME ========= */
+.bg-iframe {
+  position: fixed;
+  top: -20px;
+  left: -20px;
+  width: calc(100% + 40px);
+  height: calc(100% + 40px);
+  border: none;
+  z-index: 0;
+  filter: blur(12px) brightness(0.6) saturate(0.7);
+  transform: scale(1.06);
+  pointer-events: none;
+}
+
+/* Frosted glass overlay on top of iframe */
+.bg-glass {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: rgba(40, 5, 5, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* ========= MODAL OVERLAY ========= */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  animation: overlayIn 0.3s ease;
+}
+
+@keyframes overlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ========= LOGIN CARD ========= */
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  max-height: calc(100vh - 48px);
+  background: #fff;
+  border-radius: var(--radius);
+  box-shadow:
+    0 30px 90px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(228, 0, 43, 0.25),
+    0 0 80px rgba(228, 0, 43, 0.2);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: cardIn 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  margin: auto;
+}
+
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(24px) scale(0.95); }
+  to   { opacity: 1; transform: translateY(0)   scale(1); }
+}
+
+/* Close button - Hiding since users shouldn't escape grace block easily */
+.close-btn { display: none; }
+
+/* ========= HEADER ========= */
+.card-header {
+  padding: 32px 24px 0;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.brand {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.brand img {
+  height: 85px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.brand-name {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--coke-red);
+  text-transform: uppercase;
+}
+
+/* ========= BODY ========= */
+.card-body {
+  padding: 18px 24px 30px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.card-body::-webkit-scrollbar { width: 6px; }
+.card-body::-webkit-scrollbar-track { background: transparent; }
+.card-body::-webkit-scrollbar-thumb { background: var(--coke-line); border-radius: 3px; }
+.card-body::-webkit-scrollbar-thumb:hover { background: var(--coke-red-light); }
+
+/* Welcome text */
+.welcome-title {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--coke-ink);
+  text-align: center;
+  margin-bottom: 3px;
+  letter-spacing: -0.01em;
+}
+.welcome-sub {
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--coke-muted);
+  margin-bottom: 16px;
+}
+
+/* COUNTDOWN BANNER */
+.countdown-box {
+  background: #fff0f0;
+  border: 1.5px solid var(--coke-red-light);
+  border-radius: 12px;
+  padding: 16px;
+  text-align: center;
+  margin-bottom: 18px;
+  animation: pulse 2s infinite ease-in-out alternate;
+}
+
+@keyframes pulse {
+  from { box-shadow: 0 0 0 rgba(228, 0, 43, 0); }
+  to { box-shadow: 0 0 12px rgba(228, 0, 43, 0.2); }
+}
+
+.cd-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--coke-red-deep);
+  text-transform: uppercase;
+  margin-bottom: 8px;
+  letter-spacing: 0.05em;
+}
+
+.cd-timer {
+  font-family: 'Space Grotesk', monospace;
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--coke-red);
+  letter-spacing: -0.02em;
+}
+
+.admin-note {
+  font-size: 0.75rem;
+  color: var(--coke-muted);
+  text-align: center;
+  margin-bottom: 16px;
+  padding: 0 10px;
+}
+
+/* Form groups */
+.form-group { margin-bottom: 12px; }
+.form-group label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--coke-red-deep);
+  margin-bottom: 6px;
+}
+
+.input-wrapper { position: relative; display: flex; align-items: center; }
+
+.input-icon {
+  position: absolute;
+  left: 13px;
+  width: 16px;
+  height: 16px;
+  stroke: var(--coke-muted);
+  pointer-events: none;
+  transition: stroke 0.2s ease;
+}
+
+.form-group input {
+  width: 100%;
+  padding: 10px 42px 10px 40px;
+  border: 1.5px solid var(--coke-line);
+  border-radius: 10px;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.87rem;
+  color: var(--coke-ink);
+  background: var(--coke-paper);
+  outline: none;
+  transition: all 0.2s ease;
+}
+.form-group input::placeholder { color: #c99a9a; }
+.form-group input:focus {
+  border-color: var(--coke-red);
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(228, 0, 43, 0.12);
+}
+.form-group input:focus ~ .input-icon { stroke: var(--coke-red); }
+
+/* Password toggle */
+.pw-toggle {
+  position: absolute;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--coke-muted);
+  border-radius: 6px;
+  transition: color 0.2s ease;
+}
+.pw-toggle:hover { color: var(--coke-red); }
+.pw-toggle svg { width: 16px; height: 16px; }
+
+/* Options row */
+.form-options {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 12px 0 14px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.forgot-link {
+  font-size: 0.76rem;
+  color: var(--coke-red);
+  font-weight: 600;
+  text-decoration: none;
+  margin-left: auto;
+}
+.forgot-link:hover { text-decoration: underline; }
+
+/* Submit */
+.btn-submit {
+  width: 100%;
+  padding: 11px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--coke-red-deep), var(--coke-red));
+  color: #fff;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: all 0.25s ease;
+  box-shadow: 0 6px 18px rgba(228, 0, 43, 0.3);
+}
+.btn-submit:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(228, 0, 43, 0.45);
+}
+.btn-submit:disabled { opacity: 0.7; cursor: not-allowed; transform: none; }
+
+/* Alert */
+.alert {
+  padding: 10px 14px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  margin-bottom: 12px;
+  display: none;
+  line-height: 1.4;
+  word-wrap: break-word;
+}
+.alert.show { display: block; animation: alertIn 0.3s ease; }
+.alert.error   { background: #fff0f0; color: #b3001f; border: 1px solid #f5c6c6; }
+.alert.success { background: #f0fff4; color: #1b5e20; border: 1px solid #b7e4c7; }
+
+@keyframes alertIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ========= RESPONSIVE ========= */
+@media (max-width: 480px) {
+  .modal-overlay { padding: 10px; }
+  .login-card { max-width: 100%; max-height: calc(100vh - 20px); border-radius: 14px; }
+  .card-header { padding: 24px 18px 0; }
+  .card-body { padding: 16px 18px 24px; }
+  .brand img { height: 70px; }
+  .welcome-title { font-size: 1.1rem; }
+  .cd-timer { font-size: 1.7rem; }
+}
+
+@media (max-height: 700px) {
+  .card-header { padding-top: 20px; }
+  .brand img { height: 60px; }
+  .card-body { padding-top: 14px; }
+  .welcome-title { font-size: 1.1rem; margin-bottom: 2px; }
+  .welcome-sub { margin-bottom: 12px; }
+  .form-group { margin-bottom: 10px; }
+}
+</style>
+</head>
+<body>
+
+<!-- Blurred background -->
+<iframe class="bg-iframe" src="/" title="Background"></iframe>
+<div class="bg-glass"></div>
+
+<!-- Modal overlay -->
+<div class="modal-overlay" id="modal-overlay">
+
+  <div class="login-card" id="login-card">
+
+    <!-- HEADER -->
+    <div class="card-header">
+      <div class="brand">
+        <img src="https://ud.skynodeservices.com/files/png-transparent-coca-cola-logo-coca-cola-logo-company-business-cola-company-text-photography-thumbnail-removebg-preview.png"
+             alt="Coca-Cola"
+             onerror="this.onerror=null;this.src='data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 300 100%22><rect width=%22300%22 height=%22100%22 fill=%22white%22/><text x=%22150%22 y=%2260%22 font-size=%2248%22 font-family=%22Arial Black, Arial, sans-serif%22 font-weight=%22bold%22 fill=%22%23e4002b%22 text-anchor=%22middle%22 font-style=%22italic%22>Coca-Cola</text></svg>'">
+        <span class="brand-name">Coca-Cola Distributor</span>
+      </div>
+    </div>
+
+
+    <!-- BODY -->
+    <div class="card-body">
+
+      <h2 class="welcome-title">Grace Period</h2>
+      <p class="welcome-sub">Subscription renewal is required</p>
+
+      <div class="countdown-box">
+        <div class="cd-title">Time Remaining</div>
+        <div class="cd-timer" id="countdown">00:00:00:00</div>
+      </div>
+      
+      <p class="admin-note">Only System Administrators can log in during the grace period to reset the subscription.</p>
+
+      <div class="alert" id="alert-box"></div>
+
+      <form id="signin-form" autocomplete="on">
+        <div class="form-group">
+          <label for="email">Administrator Email / Username</label>
+          <div class="input-wrapper">
+            <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <input type="text" id="email" name="email" placeholder="admin@cocacola.com" autocomplete="username" required>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="password">Password</label>
+          <div class="input-wrapper">
+            <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <input type="password" id="password" name="password" placeholder="••••••••" autocomplete="current-password" required>
+            <button type="button" class="pw-toggle" id="toggle-pw" aria-label="Show password">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-options">
+          <a href="/login#forgot" class="forgot-link">Forgot password?</a>
+        </div>
+
+        <button type="submit" class="btn-submit" id="signin-btn">Administrator Login</button>
+      </form>
+
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function() {
+
+  /* ---------- CSRF token ---------- */
+  function getCSRFToken() {
+    if (typeof frappe !== 'undefined' && frappe.csrf_token) return frappe.csrf_token;
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta) return meta.getAttribute('content');
+    const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+  }
+
+  /* ---------- Alert helper ---------- */
+  function showAlert(message, type) {
+    const box = document.getElementById('alert-box');
+    box.textContent = String(message).substring(0, 300);
+    box.className = 'alert show ' + (type || 'error');
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    clearTimeout(box._timeout);
+    box._timeout = setTimeout(() => box.classList.remove('show'), 6000);
+  }
+
+  /* ---------- Password toggle ---------- */
+  const pwToggle = document.getElementById('toggle-pw');
+  const pwInput = document.getElementById('password');
+  const eyeOn  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+  const eyeOff = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
+
+  if (pwToggle && pwInput) {
+    pwToggle.addEventListener('click', () => {
+      const isPw = pwInput.type === 'password';
+      pwInput.type = isPw ? 'text' : 'password';
+      pwToggle.innerHTML = isPw ? eyeOff : eyeOn;
+    });
+  }
+
+  /* ---------- Reverse Countdown logic ---------- */
+  let secondsLeft = 0;
+  
+  function updateTimerUI(sec) {
+    if (sec < 0) sec = 0;
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = Math.floor(sec % 60);
+
+    const pad = n => n.toString().padStart(2, '0');
+    document.getElementById('countdown').textContent = `${pad(d)}:${pad(h)}:${pad(m)}:${pad(s)}`;
+    
+    if (sec === 0) {
+      document.getElementById('countdown').style.color = 'var(--coke-red-deep)';
+    }
+  }
+
+  function showExpiredState() {
+    const countdown = document.getElementById('countdown');
+    countdown.textContent = 'EXPIRED';
+    countdown.style.color = 'var(--coke-red-deep)';
+    countdown.style.fontSize = '1.6rem';
+
+    // Update the title and subtitle
+    const title = document.querySelector('.welcome-title');
+    const sub = document.querySelector('.welcome-sub');
+    const cdTitle = document.querySelector('.cd-title');
+    if (title) title.textContent = 'Subscription Expired';
+    if (sub) sub.textContent = 'Grace period has ended. Please contact the administrator.';
+    if (cdTitle) cdTitle.textContent = 'Status';
+
+    // Disable the login form
+    const signinBtn = document.getElementById('signin-btn');
+    if (signinBtn) {
+      signinBtn.disabled = true;
+      signinBtn.textContent = 'Access Suspended';
+    }
+  }
+
+  // Fetch initial seconds from API
+  fetch('/api/method/billing_app.api.get_billing_state')
+    .then(r => r.json())
+    .then(data => {
+      const res = data.message || {};
+
+      // If already expired, show expired state immediately
+      if (res.mode === 'expired') {
+        showExpiredState();
+        return;
+      }
+
+      if (res.is_enabled && res.seconds_left !== undefined) {
+         secondsLeft = parseInt(res.seconds_left, 10);
+      } else {
+         secondsLeft = 0; 
+      }
+      updateTimerUI(secondsLeft);
+      
+      const timerInterval = setInterval(() => {
+        secondsLeft--;
+        if(secondsLeft <= 0) {
+          clearInterval(timerInterval);
+          secondsLeft = 0;
+          updateTimerUI(secondsLeft);
+          // Grace period just ended — show expired state
+          showExpiredState();
+        } else {
+          updateTimerUI(secondsLeft);
+        }
+      }, 1000);
+    })
+    .catch(err => {
+      console.error('Failed to get billing state', err);
+      updateTimerUI(0);
+    });
+
+  /* ---------- SIGN IN ---------- */
+  const signinForm = document.getElementById('signin-form');
+  const signinBtn  = document.getElementById('signin-btn');
+
+  signinForm.addEventListener('submit', async function(e) {
+    e.preventDefault();
+
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+
+    if (!email || !password) {
+      showAlert('Please enter both email and password.', 'error');
+      return;
+    }
+
+    const originalText = signinBtn.textContent;
+    signinBtn.disabled = true;
+    signinBtn.textContent = 'Authenticating...';
+
+    try {
+      const csrf = getCSRFToken();
+      // First log in
+      const response = await fetch('/api/method/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Frappe-CSRF-Token': csrf,
+          'Accept': 'application/json'
+        },
+        credentials: 'include',
+        body: new URLSearchParams({ usr: email, pwd: password })
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (response.ok && (data.message === 'Logged In' || data.home_page || data.full_name)) {
+        // Validate if user is admin
+        const checkRes = await fetch('/api/method/frappe.auth.get_logged_user');
+        const checkData = await checkRes.json();
+        
+        // We check roles on the backend just to be safe, but we can do a standard redirect to /app
+        // The backend `check_subscription_on_login` and `intercept_web_request` will block non-admins naturally.
+        // But let's check roles to provide a frontend alert immediately if they are not admin.
+        const roleRes = await fetch('/api/method/frappe.client.get_value', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'X-Frappe-CSRF-Token': getCSRFToken(),
+              'Accept': 'application/json'
+            },
+            body: new URLSearchParams({ doctype: 'Has Role', filters: JSON.stringify({parent: email, role: 'System Manager'}), fieldname: 'name' })
+        });
+        const roleData = await roleRes.json();
+        
+        if (email !== 'Administrator' && (!roleData.message || !roleData.message.name)) {
+            // Log out the unauthorized user
+            await fetch('/api/method/logout');
+            throw new Error('Only System Administrators can access this portal during the grace period.');
+        }
+
+        showAlert('Admin verified. Redirecting...', 'success');
+        setTimeout(() => { window.location.href = data.home_page || '/app'; }, 700);
+      } else {
+        throw new Error(data.message || 'Invalid login credentials');
+      }
+    } catch (err) {
+      let msg = err.message || 'Invalid login credentials. Please try again.';
+      msg = msg.replace(/\[.*?\]/g, '').replace(/["\\]/g, '').trim();
+      if (!msg || msg.length > 200) msg = 'Invalid login credentials. Please try again.';
+      showAlert(msg, 'error');
+      signinBtn.disabled = false;
+      signinBtn.textContent = originalText;
+    }
+  });
+
+})();
+</script>
+
+</body>
+</html>
