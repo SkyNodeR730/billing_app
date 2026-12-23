@@ -31,13 +31,13 @@ echo "════════════════════════�
 
 # ── Step 1: Register app in Python environment ────────────────────────────────
 echo ""
-echo "▶  Step 1/5: Installing Python package..."
+echo "▶  Step 1/7: Installing Python package..."
 "$BENCH_DIR/env/bin/pip" install -e "$APP_DIR" -q
 echo "   ✔ Done"
 
 # ── Step 2: Register in sites/apps.txt ───────────────────────────────────────
 echo ""
-echo "▶  Step 2/5: Registering in sites/apps.txt..."
+echo "▶  Step 2/7: Registering in sites/apps.txt..."
 APPS_TXT="$BENCH_DIR/sites/apps.txt"
 
 # Ensure last line has a newline before appending
@@ -54,25 +54,31 @@ fi
 
 # ── Step 3: Install on site ───────────────────────────────────────────────────
 echo ""
-echo "▶  Step 3/5: Installing app on site $SITE..."
+echo "▶  Step 3/7: Installing app on site $SITE..."
 bench --site "$SITE" install-app billing_app
 echo "   ✔ Done"
 
-# ── Step 4: Build Assets ──────────────────────────────────────────────────────
+# ── Step 4: Migrate ───────────────────────────────────────────────────────────
 echo ""
-echo "▶  Step 4/6: Building UI Assets..."
-bench build --app billing_app
-echo "   ✔ Done"
-
-# ── Step 5: Migrate ───────────────────────────────────────────────────────────
-echo ""
-echo "▶  Step 5/6: Running migrate..."
+echo "▶  Step 4/7: Running migrate..."
 bench --site "$SITE" migrate
 echo "   ✔ Done"
 
-# ── Step 6: Restart ───────────────────────────────────────────────────────────
+# ── Step 5: Build Assets ──────────────────────────────────────────────────────
 echo ""
-echo "▶  Step 6/6: Restarting bench..."
+echo "▶  Step 5/7: Building UI Assets..."
+bench build --app billing_app
+echo "   ✔ Done"
+
+# ── Step 6: Clear Cache ───────────────────────────────────────────────────────
+echo ""
+echo "▶  Step 6/7: Clearing site cache..."
+bench --site "$SITE" clear-cache
+echo "   ✔ Done"
+
+# ── Step 7: Restart ───────────────────────────────────────────────────────────
+echo ""
+echo "▶  Step 7/7: Restarting bench..."
 bench restart
 echo "   ✔ Done"
 

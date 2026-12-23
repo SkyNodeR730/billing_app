@@ -1,7 +1,7 @@
 {% extends "templates/web.html" %}
 
 {% block head_include %}
-<link rel="stylesheet" href="/assets/billing_app/css/billing_popup.css">
+{{ include_style("billing_popup.bundle.css") }}
 <link rel="stylesheet" href="{{ '/billing-page/index.css' | abs_url }}">
 {% endblock %}
 

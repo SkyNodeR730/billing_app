@@ -1,8 +1,0 @@
-{
-  "billing_popup.css": [
-    "public/css/billing_popup.css"
-  ],
-  "billing_popup.js": [
-    "public/js/billing_popup.js"
-  ]
-}

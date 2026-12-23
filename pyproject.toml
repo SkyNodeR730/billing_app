@@ -16,5 +16,6 @@ dependencies = []
 [tool.flit.sdist]
 exclude = [
     ".github",
-    ".gitignore"
+    ".gitignore",
+    ".gitattributes"
 ]
