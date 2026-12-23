@@ -61,16 +61,16 @@
    "label": "Banner Image"
   },
   {
-   "default": "0",
+   "default": "1",
    "fieldname": "show_popup_to_admin",
    "fieldtype": "Check",
    "label": "Show Popup to Administrator",
-   "description": "Enable only when testing popup display as Administrator."
+   "description": "Show warning/grace countdown modal to Administrator as well."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 02:35:00.000000",
+ "modified": "2026-12-24 02:51:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",

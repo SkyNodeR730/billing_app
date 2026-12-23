@@ -59,7 +59,7 @@
 }
 
 #snsPopupContent {
-    padding: 32px 32px 30px;
+    padding: 32px 32px 28px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -129,7 +129,7 @@
     font-size: 15px;
     color: #cbd5e1;
     line-height: 1.55;
-    margin: 0 0 24px 0;
+    margin: 0 0 22px 0;
     max-width: 440px;
 }
 
@@ -140,6 +140,7 @@
     padding: 16px 22px;
     width: 100%;
     max-width: 420px;
+    margin-bottom: 20px;
 }
 
 #snsPopupTimerLabel {
@@ -160,4 +161,41 @@
     color: #f87171;
     letter-spacing: 1.5px;
     animation: snsTimerPulse 2s infinite;
+}
+
+#snsPopupActions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.snsPopupBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 20px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+    text-decoration: none;
+    transition: opacity 0.15s, transform 0.15s;
+}
+
+.snsPopupBtn:hover {
+    opacity: 0.9;
+    transform: translateY(-1px);
+}
+
+.snsPopupBtnPrimary {
+    background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+    color: #ffffff;
+}
+
+.snsPopupBtnGhost {
+    background: rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+    border: 1px solid rgba(255, 255, 255, 0.18);
 }

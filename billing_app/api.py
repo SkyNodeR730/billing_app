@@ -124,7 +124,8 @@ def get_billing_settings_status(include_disabled=False):
         default_text = "Your subscription renewal is due."
         notification_text = doc.notification_text or default_text
         banner_image = doc.banner_image or None
-        show_popup_to_admin = bool(getattr(doc, "show_popup_to_admin", 0))
+        raw_show_admin = doc.get("show_popup_to_admin")
+        show_popup_to_admin = True if raw_show_admin is None else bool(int(raw_show_admin))
 
         if not doc.is_enabled or not doc.billing_end_date:
             if not include_disabled:
@@ -247,6 +248,7 @@ def get_billing_state():
     """Guest-accessible endpoint returning non-sensitive subscription state and countdown."""
     user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
     is_admin = user == "Administrator"
+    is_guest = not user or user == "Guest"
 
     default_payload = {
         "is_enabled": False,
@@ -254,6 +256,7 @@ def get_billing_state():
         "state": "active",
         "mode": "normal",
         "is_admin": is_admin,
+        "is_guest": is_guest,
         "remaining_seconds": 0,
         "seconds_left": 0,
         "end_date": None,
@@ -261,7 +264,7 @@ def get_billing_state():
         "notification_text": "",
         "banner_image": None,
         "redirect_url": REDIRECT_URL,
-        "show_popup_to_admin": False,
+        "show_popup_to_admin": True,
     }
 
     try:
@@ -277,6 +280,7 @@ def get_billing_state():
             "state": state,
             "mode": state,
             "is_admin": is_admin,
+            "is_guest": is_guest,
             "remaining_seconds": remaining_seconds,
             "seconds_left": remaining_seconds,
             "end_date": status["end_date"],

@@ -13,6 +13,8 @@ def get_context(context):
     context.is_enabled = False
     context.mode = "active"
     context.seconds_left = 0
+    context.end_date = None
+    context.grace_end_date = None
     context.notification_text = "Your subscription renewal is due soon."
     context.banner_image = None
     context.access_blocked = False
@@ -26,6 +28,8 @@ def get_context(context):
         context.is_enabled = status["is_enabled"]
         context.mode = status["state"]
         context.seconds_left = status["remaining_seconds"]
+        context.end_date = status.get("end_date")
+        context.grace_end_date = status.get("grace_end_date")
         context.notification_text = status["notification_text"] or context.notification_text
         context.banner_image = status["banner_image"]
 

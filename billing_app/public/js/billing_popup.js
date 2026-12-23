@@ -1,5 +1,5 @@
 // billing_popup.js — Global Billing Notification & Lockout Modal
-// Bundled via billing_popup.bundle.js and loaded on Website and Desk routes.
+// Bundled via billing_popup.bundle.js and loaded on Website, /login, and Desk routes.
 
 var _initialized = false;
 var _dismissedThisLoad = false;
@@ -34,6 +34,51 @@ function isAuthRoute(pathname) {
     );
 }
 
+function isBlockedLoginPayload(bodyText) {
+    if (!bodyText) return false;
+    return (
+        bodyText.indexOf("Subscription expired") !== -1 ||
+        bodyText.indexOf("Only Administrator can log in") !== -1
+    );
+}
+
+function hookBlockedLoginRedirect() {
+    var pathname = window.location.pathname || "";
+    if (!isAuthRoute(pathname)) return;
+
+    if (window.jQuery && !window.__snsLoginAjaxHooked) {
+        window.__snsLoginAjaxHooked = true;
+        window.jQuery(document).ajaxComplete(function (_event, xhr, settings) {
+            var url = (settings && settings.url) || "";
+            if (url.indexOf("/api/method/login") === -1) return;
+            if (xhr && xhr.status === 401 && isBlockedLoginPayload(xhr.responseText || "")) {
+                window.location.replace("/billing-page?status=expired");
+            }
+        });
+    }
+
+    if (window.fetch && !window.__snsLoginFetchHooked) {
+        window.__snsLoginFetchHooked = true;
+        var origFetch = window.fetch;
+        window.fetch = function (input) {
+            var reqUrl = typeof input === "string" ? input : (input && input.url) || "";
+            return origFetch.apply(this, arguments).then(function (resp) {
+                if (reqUrl.indexOf("/api/method/login") !== -1 && resp && resp.status === 401) {
+                    resp.clone()
+                        .text()
+                        .then(function (text) {
+                            if (isBlockedLoginPayload(text)) {
+                                window.location.replace("/billing-page?status=expired");
+                            }
+                        })
+                        .catch(function () {});
+                }
+                return resp;
+            });
+        };
+    }
+}
+
 function ensureStyles() {
     if (document.getElementById("snsBillingStyles")) return;
     var s = document.createElement("style");
@@ -63,7 +108,7 @@ function ensureStyles() {
         "}" +
         "#snsPopupImage { width: 100%; height: 170px; object-fit: cover; background: rgba(30, 41, 59, 0.8); }" +
         "#snsPopupContent {" +
-            "padding: 32px 32px 30px; display: flex; flex-direction: column;" +
+            "padding: 32px 32px 28px; display: flex; flex-direction: column;" +
             "align-items: center; justify-content: center; text-align: center; flex: 1;" +
         "}" +
         "#snsPopupClose {" +
@@ -82,10 +127,10 @@ function ensureStyles() {
         "#snsPopupBadge.snsGrace { background: rgba(249, 115, 22, 0.22); color: #fdba74; border-color: rgba(249, 115, 22, 0.45); }" +
         "#snsPopupBadge.snsExpired { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }" +
         "#snsPopupTitle { font-size: 24px; font-weight: 800; color: #f8fafc; margin: 0 0 10px 0; }" +
-        "#snsPopupText { font-size: 15px; color: #cbd5e1; line-height: 1.55; margin: 0 0 24px 0; max-width: 440px; }" +
+        "#snsPopupText { font-size: 15px; color: #cbd5e1; line-height: 1.55; margin: 0 0 22px 0; max-width: 440px; }" +
         "#snsPopupTimerWrap {" +
             "background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.3);" +
-            "border-radius: 14px; padding: 16px 22px; width: 100%; max-width: 420px;" +
+            "border-radius: 14px; padding: 16px 22px; width: 100%; max-width: 420px; margin-bottom: 20px;" +
         "}" +
         "#snsPopupTimerLabel {" +
             "display: block; font-size: 11px; font-weight: 700; color: #94a3b8;" +
@@ -95,7 +140,16 @@ function ensureStyles() {
             "display: block; font-family: 'SF Mono', 'Courier New', monospace;" +
             "font-size: 28px; font-weight: 800; color: #f87171; letter-spacing: 1.5px;" +
             "animation: snsTimerPulse 2s infinite;" +
-        "}";
+        "}" +
+        "#snsPopupActions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }" +
+        ".snsPopupBtn {" +
+            "display: inline-flex; align-items: center; justify-content: center;" +
+            "padding: 10px 20px; border-radius: 10px; font-size: 13px; font-weight: 600;" +
+            "cursor: pointer; border: none; text-decoration: none; transition: opacity 0.15s, transform 0.15s;" +
+        "}" +
+        ".snsPopupBtn:hover { opacity: 0.9; transform: translateY(-1px); }" +
+        ".snsPopupBtnPrimary { background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); color: #ffffff; }" +
+        ".snsPopupBtnGhost { background: rgba(255, 255, 255, 0.12); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, 0.18); }";
     (document.head || document.documentElement).appendChild(s);
 }
 
@@ -130,10 +184,12 @@ function showBanner(data) {
     var secondsLeft = parseInt(remainingRaw || 0, 10) || 0;
     var msg = data.notification_text || "Your subscription requires attention. Please contact the administrator.";
     var imageUrl = data.banner_image || "";
+    var redirectUrl = data.redirect_url || "/billing-page";
     var isExpired = state === "expired";
     var isAdmin = Boolean(data.is_admin);
+    var isGuest = Boolean(data.is_guest);
     var onAuthRoute = isAuthRoute(window.location.pathname || "");
-    var lockModal = isExpired && !isAdmin && !onAuthRoute;
+    var lockModal = isExpired && !isAdmin && !isGuest && !onAuthRoute;
 
     var badgeText = "Subscription Notice";
     var badgeClass = "";
@@ -168,6 +224,11 @@ function showBanner(data) {
     var timerHtml = isExpired
         ? '<span id="snsPopupTimer" style="animation:none;color:#fca5a5;">EXPIRED</span>'
         : '<span id="snsPopupTimer">' + formatCountdown(secondsLeft) + "</span>";
+    var dismissBtnHtml = lockModal
+        ? ""
+        : '<button id="snsPopupDismiss" type="button" class="snsPopupBtn snsPopupBtnGhost">' +
+              (onAuthRoute ? "Continue to Sign In" : "Dismiss") +
+          "</button>";
 
     popup.innerHTML =
         closeHtml +
@@ -180,6 +241,10 @@ function showBanner(data) {
                 '<span id="snsPopupTimerLabel">Time Remaining</span>' +
                 timerHtml +
             "</div>" +
+            '<div id="snsPopupActions">' +
+                '<a href="' + escapeHtml(redirectUrl) + '" class="snsPopupBtn snsPopupBtnPrimary">View Billing Notice</a>' +
+                dismissBtnHtml +
+            "</div>" +
         "</div>";
 
     backdrop.appendChild(popup);
@@ -189,6 +254,8 @@ function showBanner(data) {
         backdrop.addEventListener("click", dismissBanner);
         var closeBtn = document.getElementById("snsPopupClose");
         if (closeBtn) closeBtn.addEventListener("click", dismissBanner);
+        var dismissBtn = document.getElementById("snsPopupDismiss");
+        if (dismissBtn) dismissBtn.addEventListener("click", dismissBanner);
     }
 
     if (!isExpired && secondsLeft > 0) {
@@ -236,7 +303,7 @@ function fetchAndShow() {
             if (msg.is_admin && !msg.show_popup_to_admin) return;
 
             var pathname = window.location.pathname || "";
-            if (state === "expired" && !msg.is_admin && !isAuthRoute(pathname)) {
+            if (state === "expired" && !msg.is_admin && !msg.is_guest && !isAuthRoute(pathname)) {
                 showBanner(msg);
                 window.location.replace(msg.redirect_url || "/billing-page");
                 return;
@@ -258,8 +325,17 @@ export function initBillingPopup() {
         return;
     }
 
+    if (window.location.search && window.location.search.indexOf("billing_expired=1") !== -1) {
+        _dismissedThisLoad = false;
+    }
+
+    hookBlockedLoginRedirect();
+
     if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", fetchAndShow);
+        document.addEventListener("DOMContentLoaded", function () {
+            hookBlockedLoginRedirect();
+            fetchAndShow();
+        });
     } else {
         fetchAndShow();
     }
