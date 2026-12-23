@@ -759,7 +759,7 @@ html, body {
   }
 
   // Fetch initial seconds from API
-  fetch('/api/method/billing_app.api.get_billing_state')
+  fetch('/api/method/billing_app.api.get_billing_state?_=' + Date.now(), { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
       const res = data.message || {};
@@ -773,6 +773,19 @@ html, body {
          if (res.notification_text) {
              const descNode = document.querySelector('.banner-desc');
              if (descNode) descNode.textContent = res.notification_text;
+         }
+
+         if (res.mode === 'expired') {
+             const titleEl = document.querySelector('#tab-notification .welcome-title');
+             if (titleEl) titleEl.textContent = 'Subscription Expired';
+             const cd = document.getElementById('countdown');
+             if (cd) {
+                 cd.textContent = 'EXPIRED';
+                 cd.style.color = 'var(--coke-red-deep)';
+             }
+             const btn = document.getElementById('close-banner-btn');
+             if (btn) btn.textContent = 'Administrator Sign In';
+             return;
          }
 
          if (res.seconds_left !== undefined) {
@@ -842,6 +855,9 @@ html, body {
       if (response.ok && (data.message === 'Logged In' || data.home_page || data.full_name)) {
         showAlert('Login successful! Redirecting...', 'success');
         setTimeout(() => { window.location.href = data.home_page || POST_LOGIN_REDIRECT; }, 700);
+      } else if (data.billing_locked || response.status === 403) {
+        showAlert('Subscription has ended. Only Administrator can log in.', 'error');
+        setTimeout(() => { window.location.replace(data.redirect_url || '/billing-page?status=expired'); }, 1000);
       } else {
         throw new Error(data.message || 'Invalid login credentials');
       }

@@ -5,18 +5,17 @@ app_description = "Custom Subscription Billing Countdown"
 app_email = "admin@example.com"
 app_license = "mit"
 
-# Include on public web routes (including /login)
-web_include_css = ["billing_popup.bundle.css"]
-web_include_js = ["billing_popup.bundle.js"]
+# Load built bundles and classic asset fallbacks so popups appear on both built and unbuilt benches
+web_include_css = ["billing_popup.bundle.css", "/assets/billing_app/css/billing_popup.css"]
+web_include_js = ["billing_popup.bundle.js", "/assets/billing_app/js/billing_popup.js"]
 
-# Include on desk (after login)
-app_include_css = ["billing_popup.bundle.css"]
-app_include_js = ["billing_popup.bundle.js"]
+app_include_css = ["billing_popup.bundle.css", "/assets/billing_app/css/billing_popup.css"]
+app_include_js = ["billing_popup.bundle.js", "/assets/billing_app/js/billing_popup.js"]
 
-# Called after a successful login — blocks expired non-admin users
+# Called after credential verification — blocks non-Administrator users after end date
 on_login = ["billing_app.api.check_subscription_on_login"]
 
-# Called before every web request — redirects to /billing-page during lockout
+# Called before every web request — blocks non-Administrator logins and redirects active sessions
 before_request = ["billing_app.api.intercept_web_request"]
 
 # Auto-setup default settings after installation
