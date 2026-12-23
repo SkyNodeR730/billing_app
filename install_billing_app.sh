@@ -65,8 +65,8 @@ BACKUP_FILE="$BENCH_DIR/sites/apps.txt.bak.$(date +%F-%H%M)"
 cp -- "$APPS_TXT" "$BACKUP_FILE"
 echo "   ✔ Backup created: $BACKUP_FILE"
 
-# Ensure trailing newline so billing_app never merges with the last app name
-sed -i -e '$a\' "$APPS_TXT"
+# Normalize CRLF -> LF, strip blank lines, and ensure trailing newline
+sed -i -e 's/\r$//' -e '/^[[:space:]]*$/d' -e '$a\' "$APPS_TXT"
 
 if grep -qx 'billing_app' "$APPS_TXT"; then
   echo "   ✔ billing_app is already registered in $APPS_TXT"
@@ -105,9 +105,14 @@ cd "$BENCH_DIR"
 # ── Step 3: Site install/migrate/build/cache/restart (or build only) ──────────
 if [ -n "$SITE" ]; then
   echo ""
-  echo "▶  Installing billing_app on site $SITE..."
-  bench --site "$SITE" install-app billing_app
-  echo "   ✔ Done"
+  echo "▶  Checking installation status on site $SITE..."
+  if bench --site "$SITE" list-apps 2>/dev/null | grep -qE '^billing_app([[:space:]]|$)'; then
+    echo "   ✔ billing_app is already installed on $SITE"
+  else
+    echo "   Installing billing_app on site $SITE..."
+    bench --site "$SITE" install-app billing_app
+    echo "   ✔ Done"
+  fi
 
   echo ""
   echo "▶  Running migrate on $SITE..."
