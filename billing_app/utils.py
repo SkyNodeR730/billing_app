@@ -11,9 +11,18 @@ DEFAULT_WARNING_MESSAGE = "Subscription notice: please review your billing statu
 DEFAULT_MESSAGE = "Subscription notice: please review your billing status."
 LOCKED_MESSAGE = "Subscription expired. Only Administrator can log in."
 
+_DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%d-%m-%Y",
+    "%d-%m-%y",
+    "%Y/%m/%d",
+    "%d/%m/%Y",
+    "%d/%m/%y",
+)
+
 
 def parse_date(value):
-    """Safely parse date, datetime, or string into datetime.date; return None when invalid or blank."""
+    """Parse date, datetime, YYYY-MM-DD, DD-MM-YYYY, or DD-MM-YY safely into datetime.date."""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, datetime):
@@ -23,9 +32,32 @@ def parse_date(value):
     cleaned = str(value).strip()
     if not cleaned:
         return None
+
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(cleaned, fmt).date()
+        except ValueError:
+            continue
+
+    # ISO / space-separated datetime strings such as "2026-11-30T12:00:00+05:00"
+    if len(cleaned) > 10 and cleaned[10] in ("T", " "):
+        date_part = cleaned[:10]
+        for fmt in _DATE_FORMATS:
+            try:
+                return datetime.strptime(date_part, fmt).date()
+            except ValueError:
+                continue
+
     try:
-        if len(cleaned) <= 10:
-            return getdate(cleaned)
+        parsed = getdate(cleaned)
+        if isinstance(parsed, datetime):
+            return parsed.date()
+        if isinstance(parsed, date):
+            return parsed
+    except Exception:
+        pass
+
+    try:
         normalized = f"{cleaned[:-1]}+00:00" if cleaned.endswith("Z") else cleaned
         dt = get_datetime(normalized)
         return dt.date() if dt else None
@@ -37,7 +69,7 @@ _parse_date = parse_date
 
 
 def _to_naive_dt(value):
-    """Normalize datetime/date/string into a naive datetime in the site timezone."""
+    """Normalize datetime/date/string into a naive whole-second datetime in the site timezone."""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, datetime):
@@ -45,57 +77,50 @@ def _to_naive_dt(value):
     elif isinstance(value, date):
         dt = datetime.combine(value, time.min)
     else:
+        parsed_day = parse_date(value)
         cleaned = str(value).strip()
-        if not cleaned:
-            return None
-        try:
-            if len(cleaned) <= 10:
-                parsed = getdate(cleaned)
-                dt = datetime.combine(parsed, time.min) if parsed else None
-            else:
+        if parsed_day and len(cleaned) <= 10:
+            dt = datetime.combine(parsed_day, time.min)
+        else:
+            try:
                 normalized = f"{cleaned[:-1]}+00:00" if cleaned.endswith("Z") else cleaned
                 dt = get_datetime(normalized)
-        except Exception:
-            return None
+            except Exception:
+                dt = datetime.combine(parsed_day, time.min) if parsed_day else None
     if dt is not None and getattr(dt, "tzinfo", None) is not None:
         dt = dt.replace(tzinfo=None)
-    return dt
-
-
-def _truncate_ms(dt):
-    """Align datetime to whole milliseconds for consistent server/JS ISO comparisons."""
-    return dt.replace(microsecond=(dt.microsecond // 1000) * 1000)
+    return dt.replace(microsecond=0) if dt is not None else None
 
 
 def _start_of_day(day_obj):
-    """Return 00:00:00.000 naive datetime for day_obj."""
+    """Return 00:00:00 naive datetime for day_obj."""
     return datetime.combine(day_obj, time.min)
 
 
 def _end_of_day(day_obj):
-    """Return 23:59:59.999 naive datetime for day_obj so the final day is inclusive."""
-    return datetime.combine(day_obj, time(23, 59, 59, 999000))
+    """Return 23:59:59 naive datetime for day_obj so the final day is inclusive."""
+    return datetime.combine(day_obj, time(23, 59, 59))
 
 
 def _to_site_iso(dt_value):
     """Format naive site-timezone datetime as ISO-8601 with site timezone offset."""
     if dt_value is None:
         return None
-    dt = _truncate_ms(_to_naive_dt(dt_value))
+    dt = _to_naive_dt(dt_value)
     try:
         tz_name = frappe.utils.get_system_timezone() if hasattr(frappe.utils, "get_system_timezone") else None
         if tz_name:
             from zoneinfo import ZoneInfo
 
-            return dt.replace(tzinfo=ZoneInfo(tz_name)).isoformat(timespec="milliseconds")
+            return dt.replace(tzinfo=ZoneInfo(tz_name)).isoformat(timespec="seconds")
     except Exception:
         pass
-    return dt.isoformat(timespec="milliseconds")
+    return dt.isoformat(timespec="seconds")
 
 
 def compute_cycle_state(start_date=None, end_date=None, grace_days=0, now_dt=None):
     """Evaluate 100% date-driven cycle state and inclusive grace boundaries from server time."""
-    now = _truncate_ms(_to_naive_dt(now_dt) if now_dt is not None else _to_naive_dt(now_datetime()))
+    now = _to_naive_dt(now_dt) if now_dt is not None else _to_naive_dt(now_datetime())
     server_now_iso = _to_site_iso(now)
     grace_days_int = max(0, cint(grace_days or 0))
     start_obj = _parse_date(start_date)

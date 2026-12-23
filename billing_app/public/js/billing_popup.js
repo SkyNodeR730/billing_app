@@ -9,6 +9,7 @@ var _activeCycleStateKey = null;
 var _renderedCycleStateKey = null;
 var _renderedGraceEndIso = null;
 var _renderedLogoUrl = null;
+var _dismissedAuthLockedInMemory = false;
 var _hasAppliedBootState = false;
 var _lastPollAtMs = 0;
 var _clockOffsetMs = 0;
@@ -281,8 +282,9 @@ function hookBlockedLoginRedirect() {
         window.__snsLoginAjaxHooked = true;
         window.jQuery(document).ajaxComplete(function (_event, xhr, settings) {
             var url = (settings && settings.url) || "";
-            if (url.indexOf("/api/method/login") === -1) return;
-            if (xhr && (xhr.status === 401 || xhr.status === 403) && isBlockedLoginPayload(xhr.responseText || "")) {
+            var body = xhr && xhr.responseText ? xhr.responseText : "";
+            if (!isBlockedLoginPayload(body)) return;
+            if (url.indexOf("/api/method/login") !== -1 || (xhr && (xhr.status === 401 || xhr.status === 403))) {
                 handleBlockedLoginRedirect(_latestState && _latestState.redirect_url);
             }
         });
@@ -292,9 +294,8 @@ function hookBlockedLoginRedirect() {
         window.__snsLoginFetchHooked = true;
         var origFetch = window.fetch;
         window.fetch = function (input) {
-            var reqUrl = typeof input === "string" ? input : (input && input.url) || "";
             return origFetch.apply(this, arguments).then(function (resp) {
-                if (reqUrl.indexOf("/api/method/login") !== -1 && resp && (resp.status === 401 || resp.status === 403)) {
+                if (resp && (resp.status === 401 || resp.status === 403)) {
                     resp.clone()
                         .text()
                         .then(function (text) {
@@ -429,7 +430,11 @@ function removeBanner(withAnimation) {
 }
 
 function dismissBanner(cycleStateKey) {
-    markDismissedForKey(cycleStateKey || _activeCycleStateKey);
+    if (isLockedState(_latestState) && isAuthRoute(window.location.pathname || "")) {
+        _dismissedAuthLockedInMemory = true;
+    } else {
+        markDismissedForKey(cycleStateKey || _activeCycleStateKey);
+    }
     removeBanner(true);
 }
 
@@ -718,7 +723,7 @@ function applyBillingState(msg) {
         return;
     }
 
-    if (isLocked && onAuthRoute && isDismissedForKey(cycleStateKey)) {
+    if (isLocked && onAuthRoute && _dismissedAuthLockedInMemory) {
         return;
     }
 
