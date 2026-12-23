@@ -13,10 +13,15 @@ web_include_js = ["billing_popup.bundle.js"]
 app_include_css = ["billing_popup.bundle.css"]
 app_include_js = ["billing_popup.bundle.js"]
 
-# Called after a successful login — blocks expired non-admin users
+# Restrict Billing App Settings access strictly to Administrator
+has_permission = {
+    "Billing App Settings": "billing_app.api.has_billing_settings_permission",
+}
+
+# Called after a successful login — blocks non-Administrator logins when expired
 on_login = ["billing_app.api.validate_login_access"]
 
-# Called before every web request — redirects to /billing-page when expired
+# Called before every web request — blocks/redirects non-Administrator sessions when expired
 before_request = ["billing_app.api.enforce_subscription_redirect"]
 
 # Auto-setup default settings after installation

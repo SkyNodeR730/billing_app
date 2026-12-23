@@ -11,7 +11,8 @@
   "grace_period_days",
   "modal_content_section",
   "notification_text",
-  "banner_image"
+  "banner_image",
+  "show_popup_to_admin"
  ],
  "fields": [
   {
@@ -58,11 +59,18 @@
    "fieldname": "banner_image",
    "fieldtype": "Attach Image",
    "label": "Banner Image"
+  },
+  {
+   "default": "0",
+   "fieldname": "show_popup_to_admin",
+   "fieldtype": "Check",
+   "label": "Show Popup to Administrator",
+   "description": "Enable only when testing popup display as Administrator."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-09-28 23:25:00.000000",
+ "modified": "2026-12-24 02:35:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",
@@ -72,18 +80,10 @@
    "create": 1,
    "delete": 1,
    "email": 1,
+   "export": 1,
    "print": 1,
    "read": 1,
-   "role": "System Manager",
-   "share": 1,
-   "write": 1
-  },
-  {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "print": 1,
-   "read": 1,
+   "report": 1,
    "role": "Administrator",
    "share": 1,
    "write": 1
