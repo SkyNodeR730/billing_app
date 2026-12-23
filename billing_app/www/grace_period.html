@@ -464,12 +464,8 @@ html, body {
   }
 
   /* ---------- Reverse Countdown logic ---------- */
-  let timerInterval = null;
-  let clockOffsetMs = 0;
-  let clockOffsetSynced = false;
-
-  function pad(n) { return n.toString().padStart(2, '0'); }
-
+  let secondsLeft = 0;
+  
   function updateTimerUI(sec) {
     if (sec < 0) sec = 0;
     const d = Math.floor(sec / 86400);
@@ -477,63 +473,67 @@ html, body {
     const m = Math.floor((sec % 3600) / 60);
     const s = Math.floor(sec % 60);
 
-    const el = document.getElementById('countdown');
-    if (el) {
-      el.textContent = `${pad(d)}:${pad(h)}:${pad(m)}:${pad(s)} left`;
-      if (sec === 0) el.style.color = 'var(--coke-red-deep)';
+    const pad = n => n.toString().padStart(2, '0');
+    document.getElementById('countdown').textContent = `${pad(d)}:${pad(h)}:${pad(m)}:${pad(s)}`;
+    
+    if (sec === 0) {
+      document.getElementById('countdown').style.color = 'var(--coke-red-deep)';
     }
   }
 
   function showExpiredState() {
-    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
     const countdown = document.getElementById('countdown');
-    if (countdown) {
-      countdown.textContent = '00:00:00:00 left';
-      countdown.style.color = 'var(--coke-red-deep)';
-    }
+    countdown.textContent = 'EXPIRED';
+    countdown.style.color = 'var(--coke-red-deep)';
+    countdown.style.fontSize = '1.6rem';
 
+    // Update the title and subtitle
     const title = document.querySelector('.welcome-title');
     const sub = document.querySelector('.welcome-sub');
     const cdTitle = document.querySelector('.cd-title');
-    const note = document.querySelector('.admin-note');
     if (title) title.textContent = 'Subscription Expired';
-    if (sub) sub.textContent = 'Grace period has ended. Only Administrator can log in.';
-    if (cdTitle) cdTitle.textContent = 'Grace Period Ended';
-    if (note) note.textContent = 'Only Administrator can log in to update the billing cycle dates.';
+    if (sub) sub.textContent = 'Grace period has ended. Please contact the administrator.';
+    if (cdTitle) cdTitle.textContent = 'Status';
+
+    // Disable the login form
+    const signinBtn = document.getElementById('signin-btn');
+    if (signinBtn) {
+      signinBtn.disabled = true;
+      signinBtn.textContent = 'Access Suspended';
+    }
   }
 
-  // Fetch initial state from API (no-store so cycle rollovers take effect immediately)
-  fetch('/api/method/billing_app.api.get_billing_state?_=' + Date.now(), { cache: 'no-store' })
+  // Fetch initial seconds from API
+  fetch('/api/method/billing_app.api.get_billing_state')
     .then(r => r.json())
     .then(data => {
       const res = data.message || {};
-      if (res.server_now_iso && !clockOffsetSynced) {
-        const parsedNow = Date.parse(res.server_now_iso);
-        if (!isNaN(parsedNow)) {
-          clockOffsetMs = parsedNow - Date.now();
-          clockOffsetSynced = true;
-        }
-      }
 
-      if (res.mode === 'expired' || res.state === 'expired' || res.is_expired) {
+      // If already expired, show expired state immediately
+      if (res.mode === 'expired') {
         showExpiredState();
         return;
       }
 
-      const graceEndMs = res.grace_end_iso && !isNaN(Date.parse(res.grace_end_iso))
-        ? Date.parse(res.grace_end_iso)
-        : Date.now() + clockOffsetMs + (parseInt(res.grace_remaining_seconds || res.seconds_left || 0, 10) * 1000);
-
-      const tick = () => {
-        const remainingMs = graceEndMs - (Date.now() + clockOffsetMs);
-        if (remainingMs <= 0) {
+      if (res.is_enabled && res.seconds_left !== undefined) {
+         secondsLeft = parseInt(res.seconds_left, 10);
+      } else {
+         secondsLeft = 0; 
+      }
+      updateTimerUI(secondsLeft);
+      
+      const timerInterval = setInterval(() => {
+        secondsLeft--;
+        if(secondsLeft <= 0) {
+          clearInterval(timerInterval);
+          secondsLeft = 0;
+          updateTimerUI(secondsLeft);
+          // Grace period just ended — show expired state
           showExpiredState();
-          return;
+        } else {
+          updateTimerUI(secondsLeft);
         }
-        updateTimerUI(Math.ceil(remainingMs / 1000));
-      };
-      tick();
-      timerInterval = setInterval(tick, 1000);
+      }, 1000);
     })
     .catch(err => {
       console.error('Failed to get billing state', err);
@@ -561,6 +561,7 @@ html, body {
 
     try {
       const csrf = getCSRFToken();
+      // First log in
       const response = await fetch('/api/method/login', {
         method: 'POST',
         headers: {
@@ -575,17 +576,32 @@ html, body {
       const data = await response.json().catch(() => ({}));
 
       if (response.ok && (data.message === 'Logged In' || data.home_page || data.full_name)) {
+        // Validate if user is admin
         const checkRes = await fetch('/api/method/frappe.auth.get_logged_user');
-        const checkData = await checkRes.json().catch(() => ({}));
-        if (checkData.message !== 'Administrator') {
-          await fetch('/api/method/logout');
-          throw new Error('Only Administrator can log in after the grace period expires.');
+        const checkData = await checkRes.json();
+        
+        // We check roles on the backend just to be safe, but we can do a standard redirect to /app
+        // The backend `check_subscription_on_login` and `intercept_web_request` will block non-admins naturally.
+        // But let's check roles to provide a frontend alert immediately if they are not admin.
+        const roleRes = await fetch('/api/method/frappe.client.get_value', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'X-Frappe-CSRF-Token': getCSRFToken(),
+              'Accept': 'application/json'
+            },
+            body: new URLSearchParams({ doctype: 'Has Role', filters: JSON.stringify({parent: email, role: 'System Manager'}), fieldname: 'name' })
+        });
+        const roleData = await roleRes.json();
+        
+        if (email !== 'Administrator' && (!roleData.message || !roleData.message.name)) {
+            // Log out the unauthorized user
+            await fetch('/api/method/logout');
+            throw new Error('Only System Administrators can access this portal during the grace period.');
         }
 
-        showAlert('Administrator verified. Redirecting...', 'success');
+        showAlert('Admin verified. Redirecting...', 'success');
         setTimeout(() => { window.location.href = data.home_page || '/app'; }, 700);
-      } else if (data.billing_locked || response.status === 403) {
-        throw new Error('Subscription expired. Only Administrator can log in.');
       } else {
         throw new Error(data.message || 'Invalid login credentials');
       }

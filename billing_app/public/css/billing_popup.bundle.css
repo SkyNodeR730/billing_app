@@ -1,4 +1,6 @@
-/* billing_popup.bundle.css — Billing App Glassmorphic Popup Styles */
+/* billing_popup.css — Billing App Global Styles */
+/* These styles are for the 600x400 centered popup modal notification */
+/* The JS also injects these styles inline; this file acts as a fallback */
 
 @keyframes snsPopupFadeIn {
     from { opacity: 0; transform: scale(0.95); }
@@ -12,20 +14,18 @@
 
 @keyframes snsTimerPulse {
     0%, 100% { opacity: 1; }
-    50% { opacity: 0.72; }
+    50% { opacity: 0.7; }
 }
 
 #snsBannerBackdrop {
     position: fixed;
     inset: 0;
     z-index: 2147483639;
-    background: rgba(15, 23, 42, 0.72);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px;
     animation: snsPopupFadeIn 0.3s ease-out both;
 }
 
@@ -34,202 +34,98 @@
 }
 
 #snsBillingPopup {
-    width: 560px;
-    max-width: 92vw;
-    min-height: 280px;
-    background: rgba(15, 23, 42, 0.88);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 20px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    width: 600px;
+    max-width: 90vw;
+    min-height: 400px;
+    background: #ffffff;
+    border-radius: 16px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
     position: relative;
     display: flex;
     flex-direction: column;
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-    color: #f8fafc;
+    font-family: "Inter", -apple-system, sans-serif;
     overflow: hidden;
 }
 
+#snsPopupImage {
+    width: 100%;
+    height: 180px;
+    object-fit: cover;
+    background: #f1f5f9;
+}
+
 #snsPopupContent {
-    padding: 28px 32px 28px;
+    padding: 24px 32px 32px 32px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     text-align: center;
     flex: 1;
 }
 
-.billing-modal-logo {
-    display: block;
-    margin: 0 auto 14px auto;
-    max-height: 56px;
-    max-width: 220px;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-}
-
 #snsPopupClose {
     position: absolute;
-    top: 14px;
+    top: 16px;
     right: 16px;
-    background: rgba(255, 255, 255, 0.12);
-    color: #e2e8f0;
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
     border: none;
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
     font-size: 16px;
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background 0.2s, color 0.2s;
+    transition: background 0.2s;
     z-index: 10;
 }
 
 #snsPopupClose:hover {
-    background: rgba(255, 255, 255, 0.25);
-    color: #ffffff;
-}
-
-#snsPopupBadge {
-    display: inline-block;
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    padding: 5px 14px;
-    border-radius: 999px;
-    margin-bottom: 12px;
-    background: rgba(245, 158, 11, 0.2);
-    color: #fcd34d;
-    border: 1px solid rgba(245, 158, 11, 0.45);
-}
-
-#snsPopupBadge.snsActive {
-    background: rgba(99, 102, 241, 0.22);
-    color: #c7d2fe;
-    border-color: rgba(99, 102, 241, 0.45);
-}
-
-#snsPopupBadge.snsGrace {
-    background: rgba(249, 115, 22, 0.22);
-    color: #fdba74;
-    border-color: rgba(249, 115, 22, 0.45);
-}
-
-#snsPopupBadge.snsExpired {
-    background: rgba(239, 68, 68, 0.22);
-    color: #fca5a5;
-    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(0, 0, 0, 0.8);
 }
 
 #snsPopupTitle {
     font-size: 24px;
     font-weight: 800;
-    color: #f8fafc;
+    color: #1e293b;
     margin: 0 0 12px 0;
-}
-
-#snsPopupNoticeBox {
-    width: 100%;
-    max-width: 440px;
-    margin: 0 auto 18px auto;
-    padding: 14px 18px;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 #snsPopupText {
     font-size: 15px;
-    font-weight: 500;
-    color: #e2e8f0;
-    line-height: 1.6;
-    margin: 0;
-    white-space: pre-line;
-    word-break: break-word;
-}
-
-#snsPopupCycleMeta {
-    font-size: 12px;
-    color: #94a3b8;
-    margin: 0 0 18px 0;
+    color: #475569;
+    line-height: 1.5;
+    margin: 0 0 24px 0;
 }
 
 #snsPopupTimerWrap {
-    background: rgba(239, 68, 68, 0.12);
-    border: 1px solid rgba(239, 68, 68, 0.3);
-    border-radius: 14px;
-    padding: 16px 22px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 16px 24px;
+    display: inline-block;
     width: 100%;
-    max-width: 440px;
-    margin-bottom: 20px;
+    max-width: 400px;
 }
 
 #snsPopupTimerLabel {
     display: block;
     font-size: 11px;
     font-weight: 700;
-    color: #cbd5e1;
+    color: #64748b;
     text-transform: uppercase;
     letter-spacing: 1px;
-    margin-bottom: 6px;
+    margin-bottom: 8px;
 }
 
 #snsPopupTimer {
     display: block;
-    font-family: "SF Mono", "Courier New", monospace;
-    font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum";
+    font-family: "SF Mono", monospace;
     font-size: 28px;
     font-weight: 800;
-    color: #f87171;
-    letter-spacing: 1.5px;
+    color: #ef4444;
+    letter-spacing: 2px;
     animation: snsTimerPulse 2s infinite;
-}
-
-#snsPopupTimer.snsTimerExpired {
-    animation: none;
-    color: #fca5a5;
-}
-
-#snsPopupActions {
-    display: flex;
-    gap: 10px;
-    justify-content: center;
-    flex-wrap: wrap;
-}
-
-.snsPopupBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 10px 20px;
-    border-radius: 10px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    border: none;
-    text-decoration: none;
-    transition: opacity 0.15s, transform 0.15s;
-}
-
-.snsPopupBtn:hover {
-    opacity: 0.9;
-    transform: translateY(-1px);
-}
-
-.snsPopupBtnPrimary {
-    background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-    color: #ffffff;
-}
-
-.snsPopupBtnGhost {
-    background: rgba(255, 255, 255, 0.12);
-    color: #e2e8f0;
-    border: 1px solid rgba(255, 255, 255, 0.18);
 }
