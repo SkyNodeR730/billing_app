@@ -1,4 +1,4 @@
-// billing_popup.js — Clock-Synced Grace Period Reverse Countdown & Auto-Lockout Modal
+// billing_popup.js — 2-Day Pre-Expiry Warning, Grace Countdown, and Auto-Lockout Modal
 // Bundled via billing_popup.bundle.js and loaded on Website, /login, and Desk routes.
 
 var _initialized = false;
@@ -8,12 +8,15 @@ var _latestState = null;
 var _activeCycleStateKey = null;
 var _renderedCycleStateKey = null;
 var _renderedGraceEndIso = null;
+var _renderedLogoUrl = null;
 var _hasAppliedBootState = false;
 var _lastPollAtMs = 0;
 var _clockOffsetMs = 0;
 var _clockOffsetSynced = false;
 
 var DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png";
+var DEFAULT_WARNING_TITLE = "Subscription Expiring Soon";
+var DEFAULT_WARNING_MESSAGE = "Subscription notice: please review your billing status.";
 var STORAGE_ACTIVE_KEY = "sns_billing_active_cycle_state";
 var STORAGE_COUNTDOWN_KEY = "sns_billing_countdown_state";
 var STORAGE_DISMISSED_PREFIX = "sns_billing_dismissed::";
@@ -22,6 +25,7 @@ var FALLBACK_STATE = {
     is_enabled: false,
     show_popup: false,
     show_countdown: false,
+    allow_dismiss: true,
     state: "active",
     mode: "active",
     is_expired: false,
@@ -33,8 +37,10 @@ var FALLBACK_STATE = {
     grace_remaining_seconds: 0,
     remaining_seconds: 0,
     logo_url: DEFAULT_LOGO_URL,
-    notification_text: "Subscription notice: please review your billing status.",
-    message: "Subscription notice: please review your billing status.",
+    popup_title: DEFAULT_WARNING_TITLE,
+    popup_message: DEFAULT_WARNING_MESSAGE,
+    notification_text: DEFAULT_WARNING_MESSAGE,
+    message: DEFAULT_WARNING_MESSAGE,
     redirect_url: "/billing-page",
     show_popup_to_admin: true,
 };
@@ -148,6 +154,34 @@ function isLockedState(msg) {
         Boolean(msg.block_non_admin_login) ||
         Boolean(msg.lockdown_active)
     );
+}
+
+function resolvePopupTitle(data) {
+    var state = (data && (data.state || data.mode)) || "warning";
+    if (isLockedState(data)) {
+        return (data && data.popup_title && String(data.popup_title).trim()) || "Subscription Expired";
+    }
+    if (state === "warning") {
+        return (data && data.popup_title && String(data.popup_title).trim()) || DEFAULT_WARNING_TITLE;
+    }
+    if (state === "grace") {
+        return (data && data.popup_title && String(data.popup_title).trim()) || "Grace Period Active";
+    }
+    if (state === "active" || state === "normal") {
+        return "Subscription Status";
+    }
+    return (data && data.popup_title && String(data.popup_title).trim()) || "Subscription Notice";
+}
+
+function resolvePopupBody(data) {
+    var state = (data && (data.state || data.mode)) || "warning";
+    var text = "";
+    if (state === "warning" && !isLockedState(data)) {
+        text = (data && (data.popup_message || data.message || "")) || "";
+    } else {
+        text = (data && (data.notification_text || data.popup_message || data.message || "")) || "";
+    }
+    return String(text).trim() || DEFAULT_WARNING_MESSAGE;
 }
 
 function purgeStaleCycleStorage(currentKey) {
@@ -301,7 +335,7 @@ function ensureStyles() {
         "}" +
         "#snsBannerBackdrop.snsHide { animation: snsPopupFadeOut 0.25s ease-in both; }" +
         "#snsBillingPopup {" +
-            "width: 560px; max-width: 92vw; min-height: 360px;" +
+            "width: 560px; max-width: 92vw; min-height: 280px;" +
             "background: rgba(15, 23, 42, 0.88);" +
             "backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);" +
             "border: 1px solid rgba(255, 255, 255, 0.18);" +
@@ -345,9 +379,7 @@ function ensureStyles() {
             "font-size: 15px; font-weight: 500; color: #e2e8f0; line-height: 1.6;" +
             "margin: 0; white-space: pre-line; word-break: break-word;" +
         "}" +
-        "#snsPopupCycleMeta {" +
-            "font-size: 12px; color: #94a3b8; margin: 0 0 18px 0;" +
-        "}" +
+        "#snsPopupCycleMeta { font-size: 12px; color: #94a3b8; margin: 0 0 18px 0; }" +
         "#snsPopupTimerWrap {" +
             "background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.3);" +
             "border-radius: 14px; padding: 16px 22px; width: 100%; max-width: 440px; margin-bottom: 20px;" +
@@ -391,6 +423,7 @@ function removeBanner(withAnimation) {
     clearCountdownInterval();
     _renderedCycleStateKey = null;
     _renderedGraceEndIso = null;
+    _renderedLogoUrl = null;
     var bd = document.getElementById("snsBannerBackdrop");
     if (!bd) return;
     if (withAnimation) {
@@ -506,38 +539,35 @@ function showBanner(data, cycleStateKey) {
     removeBanner(false);
 
     var state = data.state || data.mode || "warning";
-    var msg = (data.notification_text || data.message || FALLBACK_STATE.notification_text).trim();
-    if (!msg) msg = FALLBACK_STATE.notification_text;
+    var isExpired = isLockedState(data);
+    var isWarning = state === "warning" && !isExpired;
+    var isGrace = state === "grace" && !isExpired;
+    var showCountdown = !isWarning && (Boolean(data.show_countdown) || isGrace || isExpired);
+
+    var titleText = resolvePopupTitle(data);
+    var bodyText = resolvePopupBody(data);
     var logoUrl = (data.logo_url || DEFAULT_LOGO_URL).trim();
     var redirectUrl = data.redirect_url || "/billing-page";
-    var isExpired = isLockedState(data);
-    var isGrace = state === "grace" && !isExpired;
-    var showCountdown = Boolean(data.show_countdown) || isGrace || isExpired;
     var isAdmin = Boolean(data.is_admin);
     var isGuest = Boolean(data.is_guest);
     var onAuthRoute = isAuthRoute(window.location.pathname || "");
+    var allowDismiss = data.allow_dismiss !== undefined ? Boolean(data.allow_dismiss) : !isExpired;
     var lockModal = isExpired && !isAdmin && (!isGuest || !onAuthRoute);
-    var allowBackdropDismiss = !lockModal && !(isExpired && onAuthRoute && !isAdmin);
+    var allowBackdropDismiss = !lockModal && allowDismiss;
 
     var badgeText = "Subscription Notice";
     var badgeClass = "";
-    var titleText = "Subscription Notice";
-
     if (state === "active" || state === "normal") {
         badgeText = "Subscription Active";
         badgeClass = "snsActive";
-        titleText = "Subscription Status";
-    } else if (state === "warning") {
+    } else if (isWarning) {
         badgeText = "Expiring Soon";
-        titleText = "Subscription Expiring Soon";
     } else if (isGrace) {
         badgeText = "Grace Period Active";
         badgeClass = "snsGrace";
-        titleText = "Grace Period Active";
     } else if (isExpired) {
         badgeText = "Subscription Expired";
         badgeClass = "snsExpired";
-        titleText = "Subscription Expired";
     }
 
     var backdrop = document.createElement("div");
@@ -552,9 +582,10 @@ function showBanner(data, cycleStateKey) {
         e.stopPropagation();
     });
 
-    var closeHtml = (lockModal || (isExpired && !isAdmin))
-        ? ""
-        : '<button id="snsPopupClose" type="button" aria-label="Close">&#x2715;</button>';
+    var canShowClose = !lockModal && (allowDismiss || isAdmin);
+    var closeHtml = canShowClose
+        ? '<button id="snsPopupClose" type="button" aria-label="Close">&#x2715;</button>'
+        : "";
 
     var cycleMetaHtml = "";
     if (!showCountdown && data.end_date) {
@@ -579,7 +610,7 @@ function showBanner(data, cycleStateKey) {
     }
 
     var dismissBtnHtml = "";
-    if (!lockModal && !(isExpired && !isAdmin && !onAuthRoute)) {
+    if (canShowClose || (isExpired && onAuthRoute)) {
         var dismissLabel = onAuthRoute
             ? (isExpired ? "Administrator Sign In" : "Continue to Sign In")
             : "Dismiss";
@@ -594,7 +625,7 @@ function showBanner(data, cycleStateKey) {
         '<div id="snsPopupContent">' +
             '<img id="snsPopupLogo" class="billing-modal-logo" src="' + escapeHtml(logoUrl) + '" alt="Billing Logo">' +
             '<div id="snsPopupBadge" class="' + badgeClass + '">' + badgeText + "</div>" +
-            '<h2 id="snsPopupTitle">' + titleText + "</h2>" +
+            '<h2 id="snsPopupTitle"></h2>' +
             '<div id="snsPopupNoticeBox"><p id="snsPopupText"></p></div>' +
             cycleMetaHtml +
             timerWrapHtml +
@@ -608,9 +639,13 @@ function showBanner(data, cycleStateKey) {
     document.body.appendChild(backdrop);
     _renderedCycleStateKey = cycleStateKey;
     _renderedGraceEndIso = data.grace_end_iso || null;
+    _renderedLogoUrl = logoUrl;
+
+    var titleEl = document.getElementById("snsPopupTitle");
+    if (titleEl) titleEl.textContent = titleText;
 
     var textEl = document.getElementById("snsPopupText");
-    if (textEl) textEl.textContent = msg;
+    if (textEl) textEl.textContent = bodyText;
 
     attachLogoFallback(document.getElementById("snsPopupLogo"));
 
@@ -642,10 +677,13 @@ function shouldRerenderExistingModal(msg, cycleStateKey) {
     if (!existingBackdrop) return true;
     if (_renderedCycleStateKey !== cycleStateKey) return true;
     if ((msg.grace_end_iso || null) !== _renderedGraceEndIso) return true;
+    if ((msg.logo_url || DEFAULT_LOGO_URL).trim() !== _renderedLogoUrl) return true;
+
+    var titleEl = document.getElementById("snsPopupTitle");
+    if (titleEl && titleEl.textContent.trim() !== resolvePopupTitle(msg)) return true;
 
     var textEl = document.getElementById("snsPopupText");
-    var nextText = (msg.notification_text || msg.message || FALLBACK_STATE.notification_text).trim();
-    if (textEl && textEl.textContent.trim() !== nextText) return true;
+    if (textEl && textEl.textContent.trim() !== resolvePopupBody(msg)) return true;
 
     return false;
 }
@@ -655,12 +693,17 @@ function applyBillingState(msg) {
     _latestState = msg;
     syncClockOffset(msg);
 
+    var state = msg.state || msg.mode || "active";
+    var isLocked = isLockedState(msg);
+    if (state === "warning" || !msg.show_countdown) {
+        clearCountdownInterval();
+    }
+
     var cycleStateKey = getCycleStateKey(msg);
     syncCycleStorage(msg, cycleStateKey);
 
     var pathname = window.location.pathname || "";
     var onAuthRoute = isAuthRoute(pathname);
-    var isLocked = isLockedState(msg);
 
     if (!msg.is_enabled && !isLocked) {
         removeBanner(false);

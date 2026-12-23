@@ -10,13 +10,18 @@ from billing_app.api import compute_cycle_state
 
 class BillingAppSettings(Document):
     def validate(self):
-        """Validate cycle bounds, sync message fields, and reset stale rollover state."""
+        """Validate cycle bounds, keep warning and grace messages separate, and reset rollover state."""
         text = (self.get("notification_text") or "").strip()
         legacy = (self.get("popup_message") or "").strip()
         if text:
             self.popup_message = text
         elif legacy:
             self.notification_text = legacy
+
+        if not (self.get("warning_title") or "").strip():
+            self.warning_title = "Subscription Expiring Soon"
+        if not (self.get("warning_message") or "").strip():
+            self.warning_message = "Subscription notice: please review your billing status."
 
         grace_days = cint(self.get("grace_period_days") or 0)
         if grace_days < 0:

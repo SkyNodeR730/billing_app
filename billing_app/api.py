@@ -4,9 +4,11 @@ import json
 import frappe
 from frappe.utils import add_to_date, cint, get_datetime, getdate, now_datetime
 
-WARNING_DAYS = 3
+WARNING_DAYS = 2
 REDIRECT_URL = "/billing-page"
 DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png"
+DEFAULT_WARNING_TITLE = "Subscription Expiring Soon"
+DEFAULT_WARNING_MESSAGE = "Subscription notice: please review your billing status."
 DEFAULT_MESSAGE = "Subscription notice: please review your billing status."
 LOCKED_MESSAGE = "Subscription expired. Only Administrator can log in."
 
@@ -129,7 +131,7 @@ def _to_site_iso(dt_value):
 
 
 def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_period_days=0, now_dt=None):
-    """Compute live cycle state, inclusive grace boundaries, ISO timestamps, and cycle key."""
+    """Compute live cycle state, 2-day warning window, inclusive grace boundaries, and cycle key."""
     now = _truncate_ms(_to_naive_dt(now_dt) if now_dt is not None else _to_naive_dt(now_datetime()))
     server_now_iso = _to_site_iso(now)
     grace_days = max(0, cint(grace_period_days or 0))
@@ -137,14 +139,13 @@ def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_pe
     start_str = str(start_obj) if start_obj else None
 
     if not billing_end_date:
-        is_future_start = bool(start_obj and getdate(now) < start_obj)
-        state = "active" if is_future_start else "warning"
         return {
-            "state": state,
+            "state": "active",
             "is_expired": False,
             "block_non_admin_login": False,
-            "show_popup": not is_future_start,
+            "show_popup": False,
             "show_countdown": False,
+            "allow_dismiss": True,
             "grace_remaining_seconds": 0,
             "remaining_seconds": 0,
             "start_date": start_str,
@@ -177,24 +178,28 @@ def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_pe
         remaining_seconds = 0
         show_countdown = True
         show_popup = True
+        allow_dismiss = False
     elif now > end_eod:
         state = "grace"
         grace_remaining_seconds = max(0, int((grace_end_dt - now).total_seconds()))
         remaining_seconds = grace_remaining_seconds
         show_countdown = True
         show_popup = True
+        allow_dismiss = True
     elif now >= warning_start_dt:
         state = "warning"
         grace_remaining_seconds = 0
-        remaining_seconds = max(0, int((end_eod - now).total_seconds()))
+        remaining_seconds = 0
         show_countdown = False
         show_popup = True
+        allow_dismiss = True
     else:
         state = "active"
         grace_remaining_seconds = 0
         remaining_seconds = 0
         show_countdown = False
         show_popup = False
+        allow_dismiss = True
 
     return {
         "state": state,
@@ -202,6 +207,7 @@ def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_pe
         "block_non_admin_login": state == "expired",
         "show_popup": show_popup,
         "show_countdown": show_countdown,
+        "allow_dismiss": allow_dismiss,
         "grace_remaining_seconds": grace_remaining_seconds,
         "remaining_seconds": remaining_seconds,
         "start_date": start_str,
@@ -271,9 +277,21 @@ def _resolve_logo_url(doc):
 
 
 def _resolve_notification_text(doc, fallback=DEFAULT_MESSAGE):
-    """Return trimmed notification_text (or legacy popup_message) with safe fallback."""
+    """Return trimmed notification_text (or legacy popup_message) for grace/expired states."""
     text = (doc.get("notification_text") or doc.get("popup_message") or "").strip()
     return text or fallback
+
+
+def _resolve_warning_title(doc):
+    """Return trimmed 2-day pre-expiry warning title with safe fallback."""
+    title = (doc.get("warning_title") or "").strip()
+    return title or DEFAULT_WARNING_TITLE
+
+
+def _resolve_warning_message(doc):
+    """Return trimmed 2-day pre-expiry warning message kept separate from notification_text."""
+    msg = (doc.get("warning_message") or "").strip()
+    return msg or DEFAULT_WARNING_MESSAGE
 
 
 def has_billing_settings_permission(doc=None, ptype="read", user=None):
@@ -283,7 +301,7 @@ def has_billing_settings_permission(doc=None, ptype="read", user=None):
 
 
 def get_billing_settings_status(include_disabled=False):
-    """Re-evaluate billing state, manual overrides, and grace countdown metadata dynamically."""
+    """Re-evaluate billing state, 2-day warning copy, overrides, and countdown dynamically."""
     try:
         if not _is_system_ready():
             return None
@@ -306,6 +324,7 @@ def get_billing_settings_status(include_disabled=False):
                 "lockdown_active": False,
                 "force_lock": False,
                 "show_countdown": False,
+                "allow_dismiss": True,
                 "grace_remaining_seconds": 0,
                 "remaining_seconds": 0,
                 "start_date": None,
@@ -313,6 +332,8 @@ def get_billing_settings_status(include_disabled=False):
                 "grace_end_date": None,
                 "grace_days": 0,
                 "cycle_key": "unconfigured",
+                "popup_title": DEFAULT_WARNING_TITLE,
+                "popup_message": DEFAULT_WARNING_MESSAGE,
                 "notification_text": DEFAULT_MESSAGE,
                 "logo_url": DEFAULT_LOGO_URL,
                 "banner_image": None,
@@ -333,6 +354,8 @@ def get_billing_settings_status(include_disabled=False):
             doc.get("grace_period_days"),
         )
         notification_text = _resolve_notification_text(doc, DEFAULT_MESSAGE)
+        warning_title = _resolve_warning_title(doc)
+        warning_message = _resolve_warning_message(doc)
         logo_url = _resolve_logo_url(doc)
         banner_image = (doc.get("banner_image") or "").strip() or None
         raw_show_admin = doc.get("show_popup_to_admin")
@@ -343,6 +366,7 @@ def get_billing_settings_status(include_disabled=False):
         is_enabled = bool(cint(doc.get("is_enabled")) if doc.get("is_enabled") is not None else True)
 
         if force_lock or (is_enabled and lockdown_mode):
+            locked_text = _resolve_notification_text(doc, LOCKED_MESSAGE)
             return {
                 "is_enabled": True,
                 "state": "expired",
@@ -351,6 +375,7 @@ def get_billing_settings_status(include_disabled=False):
                 "lockdown_active": True,
                 "force_lock": force_lock,
                 "show_countdown": True,
+                "allow_dismiss": False,
                 "grace_remaining_seconds": 0,
                 "remaining_seconds": 0,
                 "start_date": cycle["start_date"],
@@ -358,7 +383,9 @@ def get_billing_settings_status(include_disabled=False):
                 "grace_end_date": cycle["grace_end_date"],
                 "grace_days": cycle["grace_days"],
                 "cycle_key": cycle["cycle_key"],
-                "notification_text": _resolve_notification_text(doc, LOCKED_MESSAGE),
+                "popup_title": "Subscription Expired",
+                "popup_message": locked_text,
+                "notification_text": locked_text,
                 "logo_url": logo_url,
                 "banner_image": banner_image,
                 "show_popup_to_admin": show_popup_to_admin,
@@ -380,6 +407,7 @@ def get_billing_settings_status(include_disabled=False):
                 "lockdown_active": False,
                 "force_lock": False,
                 "show_countdown": False,
+                "allow_dismiss": True,
                 "grace_remaining_seconds": 0,
                 "remaining_seconds": 0,
                 "start_date": cycle["start_date"],
@@ -387,6 +415,8 @@ def get_billing_settings_status(include_disabled=False):
                 "grace_end_date": cycle["grace_end_date"],
                 "grace_days": cycle["grace_days"],
                 "cycle_key": cycle["cycle_key"],
+                "popup_title": warning_title,
+                "popup_message": "",
                 "notification_text": notification_text,
                 "logo_url": logo_url,
                 "banner_image": banner_image,
@@ -398,14 +428,33 @@ def get_billing_settings_status(include_disabled=False):
                 "grace_end_iso": cycle["grace_end_iso"],
             }
 
+        state = cycle["state"]
+        if state == "warning":
+            popup_title = warning_title
+            popup_message = warning_message
+            resolved_notice = notification_text
+        elif state == "grace":
+            popup_title = "Grace Period Active"
+            resolved_notice = notification_text
+            popup_message = resolved_notice
+        elif state == "expired":
+            popup_title = "Subscription Expired"
+            resolved_notice = _resolve_notification_text(doc, LOCKED_MESSAGE)
+            popup_message = resolved_notice
+        else:
+            popup_title = "Subscription Status"
+            resolved_notice = notification_text
+            popup_message = ""
+
         return {
             "is_enabled": True,
-            "state": cycle["state"],
+            "state": state,
             "is_expired": cycle["is_expired"],
             "block_non_admin_login": cycle["block_non_admin_login"],
             "lockdown_active": cycle["is_expired"],
             "force_lock": force_lock,
             "show_countdown": cycle["show_countdown"],
+            "allow_dismiss": cycle["allow_dismiss"],
             "grace_remaining_seconds": cycle["grace_remaining_seconds"],
             "remaining_seconds": cycle["remaining_seconds"],
             "start_date": cycle["start_date"],
@@ -413,9 +462,9 @@ def get_billing_settings_status(include_disabled=False):
             "grace_end_date": cycle["grace_end_date"],
             "grace_days": cycle["grace_days"],
             "cycle_key": cycle["cycle_key"],
-            "notification_text": _resolve_notification_text(
-                doc, LOCKED_MESSAGE if cycle["is_expired"] else DEFAULT_MESSAGE
-            ),
+            "popup_title": popup_title,
+            "popup_message": popup_message,
+            "notification_text": resolved_notice,
             "logo_url": logo_url,
             "banner_image": banner_image,
             "show_popup_to_admin": show_popup_to_admin,
@@ -527,7 +576,7 @@ def enforce_subscription_redirect():
 
 @frappe.whitelist(allow_guest=True)
 def get_billing_state():
-    """Return live server-evaluated billing cycle state and grace ISO countdown metadata."""
+    """Return live server-evaluated billing cycle state, 2-day warning copy, and ISO countdowns."""
     user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
     is_admin = _is_admin_identifier(user)
     is_guest = not user or user == "Guest"
@@ -536,6 +585,7 @@ def get_billing_state():
         "is_enabled": True,
         "show_popup": False,
         "show_countdown": False,
+        "allow_dismiss": True,
         "state": "active",
         "mode": "active",
         "is_expired": False,
@@ -555,6 +605,8 @@ def get_billing_state():
         "server_now_iso": None,
         "grace_start_iso": None,
         "grace_end_iso": None,
+        "popup_title": DEFAULT_WARNING_TITLE,
+        "popup_message": DEFAULT_WARNING_MESSAGE,
         "message": DEFAULT_MESSAGE,
         "notification_text": DEFAULT_MESSAGE,
         "logo_url": DEFAULT_LOGO_URL,
@@ -580,6 +632,7 @@ def get_billing_state():
             "is_enabled": status["is_enabled"],
             "show_popup": status["show_popup"],
             "show_countdown": status["show_countdown"],
+            "allow_dismiss": status["allow_dismiss"],
             "state": state,
             "mode": state,
             "is_expired": status["is_expired"],
@@ -599,7 +652,9 @@ def get_billing_state():
             "server_now_iso": status["server_now_iso"],
             "grace_start_iso": status["grace_start_iso"],
             "grace_end_iso": status["grace_end_iso"],
-            "message": status["notification_text"],
+            "popup_title": status["popup_title"],
+            "popup_message": status["popup_message"],
+            "message": status["popup_message"] or status["notification_text"],
             "notification_text": status["notification_text"],
             "logo_url": status["logo_url"],
             "banner_image": status["banner_image"],

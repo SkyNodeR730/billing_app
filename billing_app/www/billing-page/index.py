@@ -1,10 +1,16 @@
 import frappe
 
-from billing_app.api import DEFAULT_LOGO_URL, DEFAULT_MESSAGE, _safe_log_error, get_billing_settings_status
+from billing_app.api import (
+    DEFAULT_LOGO_URL,
+    DEFAULT_MESSAGE,
+    DEFAULT_WARNING_TITLE,
+    _safe_log_error,
+    get_billing_settings_status,
+)
 
 
 def get_context(context):
-    """Populate live billing page template context and grace ISO countdown metadata."""
+    """Populate live billing page template context, 2-day warning copy, and grace metadata."""
     context.no_cache = 1
     context.show_sidebar = False
     context.show_footer = False
@@ -26,6 +32,7 @@ def get_context(context):
     context.cycle_key = ""
     context.end_date = None
     context.grace_end_date = None
+    context.popup_title = DEFAULT_WARNING_TITLE
     context.notification_text = DEFAULT_MESSAGE
     context.logo_url = DEFAULT_LOGO_URL
     context.banner_image = None
@@ -49,7 +56,11 @@ def get_context(context):
         context.cycle_key = status.get("cycle_key") or ""
         context.end_date = status.get("end_date")
         context.grace_end_date = status.get("grace_end_date")
-        context.notification_text = status["notification_text"] or context.notification_text
+        context.popup_title = status.get("popup_title") or "Subscription Notice"
+        if context.mode == "warning":
+            context.notification_text = status.get("popup_message") or DEFAULT_MESSAGE
+        else:
+            context.notification_text = status.get("notification_text") or DEFAULT_MESSAGE
         context.logo_url = status.get("logo_url") or DEFAULT_LOGO_URL
         context.banner_image = status["banner_image"]
 
