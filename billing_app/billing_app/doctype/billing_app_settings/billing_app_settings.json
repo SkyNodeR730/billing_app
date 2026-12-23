@@ -5,6 +5,7 @@
  "engine": "InnoDB",
  "field_order": [
   "is_enabled",
+  "lockdown_mode",
   "billing_dates_section",
   "billing_start_date",
   "billing_end_date",
@@ -20,6 +21,13 @@
    "fieldname": "is_enabled",
    "fieldtype": "Check",
    "label": "Enable Billing Tracking"
+  },
+  {
+   "default": "0",
+   "description": "Force-block all non-Administrator logins immediately (also activates automatically when the grace period expires).",
+   "fieldname": "lockdown_mode",
+   "fieldtype": "Check",
+   "label": "Lockdown Mode (Block Non-Admin Logins)"
   },
   {
    "fieldname": "billing_dates_section",
@@ -50,10 +58,10 @@
    "label": "Modal Content"
   },
   {
+   "description": "Custom message to show inside the popup.",
    "fieldname": "notification_text",
    "fieldtype": "Text",
-   "label": "Notification Text",
-   "description": "Custom message to show inside the popup."
+   "label": "Notification Text"
   },
   {
    "fieldname": "banner_image",
@@ -62,15 +70,15 @@
   },
   {
    "default": "1",
+   "description": "Show warning/grace countdown modal to Administrator as well.",
    "fieldname": "show_popup_to_admin",
    "fieldtype": "Check",
-   "label": "Show Popup to Administrator",
-   "description": "Show warning/grace countdown modal to Administrator as well."
+   "label": "Show Popup to Administrator"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 02:51:00.000000",
+ "modified": "2026-12-24 03:05:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",

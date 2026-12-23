@@ -13,15 +13,18 @@ web_include_js = ["billing_popup.bundle.js"]
 app_include_css = ["billing_popup.bundle.css"]
 app_include_js = ["billing_popup.bundle.js"]
 
+# Inject billing state into website/login Jinja context
+update_website_context = ["billing_app.api.inject_billing_website_context"]
+
 # Restrict Billing App Settings access strictly to Administrator
 has_permission = {
     "Billing App Settings": "billing_app.api.has_billing_settings_permission",
 }
 
-# Called after a successful login — blocks non-Administrator logins when expired
+# Called after credential verification — blocks non-Administrator logins when expired/locked
 on_login = ["billing_app.api.validate_login_access"]
 
-# Called before every web request — blocks/redirects non-Administrator sessions when expired
+# Called before every web request — blocks non-Administrator login POSTs and redirects active sessions
 before_request = ["billing_app.api.enforce_subscription_redirect"]
 
 # Auto-setup default settings after installation

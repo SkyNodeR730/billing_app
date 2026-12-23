@@ -1,10 +1,14 @@
+import json
+
 import frappe
 from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
 
 WARNING_DAYS = 3
 REDIRECT_URL = "/billing-page"
+DEFAULT_MESSAGE = "Subscription notice: please review your billing status."
+LOCKED_MESSAGE = "Subscription expired. Only Administrator can log in."
 
-# Whitelisted exact paths and prefixes that must never be redirected or blocked
+# Whitelisted exact paths and prefixes that must never trigger active-session redirects
 BYPASS_EXACT = frozenset({
     "/login",
     "/logout",
@@ -52,7 +56,7 @@ def _is_system_ready():
 
 
 def _is_exempt_path(path):
-    """Return True if the request path must bypass subscription redirects."""
+    """Return True if the request path must bypass active-session subscription redirects."""
     if not path:
         return True
     if path in BYPASS_EXACT:
@@ -99,6 +103,46 @@ def _current_user(login_manager=None):
     return user
 
 
+def _is_admin_identifier(usr):
+    """Return True if usr identifies Administrator by username or Administrator email."""
+    if not usr:
+        return False
+    cleaned = str(usr).strip()
+    if cleaned == "Administrator":
+        return True
+    try:
+        admin_email = frappe.db.get_value("User", "Administrator", "email")
+        if admin_email and cleaned.lower() == str(admin_email).strip().lower():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _extract_login_usr():
+    """Extract usr from form_dict, form payload, or JSON body during login POSTs."""
+    usr = None
+    if getattr(frappe, "form_dict", None):
+        usr = frappe.form_dict.get("usr")
+    if not usr and getattr(frappe, "request", None):
+        usr = frappe.request.form.get("usr") if getattr(frappe.request, "form", None) else None
+        if not usr:
+            payload = frappe.request.get_json(silent=True) or {}
+            if isinstance(payload, dict):
+                usr = payload.get("usr")
+    return usr
+
+
+def _clear_partial_session(user=None):
+    """Best-effort logout/cookie cleanup for blocked login attempts."""
+    lm = getattr(frappe.local, "login_manager", None)
+    if lm and hasattr(lm, "logout"):
+        try:
+            lm.logout(user=user)
+        except Exception:
+            pass
+
+
 def has_billing_settings_permission(doc=None, ptype="read", user=None):
     """Allow only Administrator to view or modify Billing App Settings."""
     target_user = user or (getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None)
@@ -106,7 +150,7 @@ def has_billing_settings_permission(doc=None, ptype="read", user=None):
 
 
 def get_billing_settings_status(include_disabled=False):
-    """Compute billing state and remaining seconds from Billing App Settings safely."""
+    """Compute billing state, lockdown status, and remaining seconds safely."""
     try:
         if not _is_system_ready():
             return None
@@ -118,27 +162,75 @@ def get_billing_settings_status(include_disabled=False):
             )
         )
         if not has_singles_row and not include_disabled:
-            return None
+            return {
+                "is_enabled": True,
+                "state": "warning",
+                "lockdown_active": False,
+                "remaining_seconds": 0,
+                "end_date": None,
+                "grace_end_date": None,
+                "notification_text": DEFAULT_MESSAGE,
+                "banner_image": None,
+                "show_popup_to_admin": True,
+                "show_popup": True,
+            }
 
         doc = frappe.get_single("Billing App Settings")
-        default_text = "Your subscription renewal is due."
-        notification_text = doc.notification_text or default_text
+        notification_text = doc.notification_text or DEFAULT_MESSAGE
         banner_image = doc.banner_image or None
         raw_show_admin = doc.get("show_popup_to_admin")
         show_popup_to_admin = True if raw_show_admin is None else bool(int(raw_show_admin))
+        lockdown_mode = bool(int(doc.get("lockdown_mode") or doc.get("block_non_admin_login") or 0))
+        is_enabled = bool(doc.is_enabled)
 
-        if not doc.is_enabled or not doc.billing_end_date:
+        if lockdown_mode:
+            end_str = str(getdate(doc.billing_end_date)) if doc.billing_end_date else None
+            grace_days = max(0, int(doc.grace_period_days or 0))
+            grace_str = None
+            if doc.billing_end_date:
+                end_dt = _to_naive_dt(getdate(doc.billing_end_date))
+                grace_str = str(getdate(_to_naive_dt(add_to_date(end_dt, days=grace_days))))
+            return {
+                "is_enabled": True,
+                "state": "expired",
+                "lockdown_active": True,
+                "remaining_seconds": 0,
+                "end_date": end_str,
+                "grace_end_date": grace_str,
+                "notification_text": doc.notification_text or LOCKED_MESSAGE,
+                "banner_image": banner_image,
+                "show_popup_to_admin": show_popup_to_admin,
+                "show_popup": True,
+            }
+
+        if not is_enabled:
             if not include_disabled:
                 return None
             return {
-                "is_enabled": bool(doc.is_enabled),
+                "is_enabled": False,
                 "state": "active",
+                "lockdown_active": False,
                 "remaining_seconds": 0,
                 "end_date": str(getdate(doc.billing_end_date)) if doc.billing_end_date else None,
                 "grace_end_date": None,
                 "notification_text": notification_text,
                 "banner_image": banner_image,
                 "show_popup_to_admin": show_popup_to_admin,
+                "show_popup": False,
+            }
+
+        if not doc.billing_end_date:
+            return {
+                "is_enabled": True,
+                "state": "warning",
+                "lockdown_active": False,
+                "remaining_seconds": 0,
+                "end_date": None,
+                "grace_end_date": None,
+                "notification_text": notification_text,
+                "banner_image": banner_image,
+                "show_popup_to_admin": show_popup_to_admin,
+                "show_popup": True,
             }
 
         now = _to_naive_dt(now_datetime())
@@ -166,20 +258,22 @@ def get_billing_settings_status(include_disabled=False):
         return {
             "is_enabled": True,
             "state": state,
+            "lockdown_active": state == "expired",
             "remaining_seconds": int(max(0, remaining_seconds)),
             "end_date": str(end_date_obj),
             "grace_end_date": str(getdate(grace_end_dt)),
             "notification_text": notification_text,
             "banner_image": banner_image,
             "show_popup_to_admin": show_popup_to_admin,
+            "show_popup": True,
         }
     except Exception:
         _safe_log_error("Billing App Status Error")
         return None
 
 
-def validate_login_access(login_manager=None):
-    """Block all non-Administrator logins when the grace period has expired."""
+def validate_auth_attempt(login_manager=None):
+    """Block all non-Administrator logins when expired or lockdown_mode is active."""
     try:
         if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
             return
@@ -187,26 +281,32 @@ def validate_login_access(login_manager=None):
             return
 
         user = _current_user(login_manager)
-        if not user or user == "Administrator":
+        if not user or _is_admin_identifier(user):
             return
 
         status = get_billing_settings_status()
-        if status and status["state"] == "expired":
-            lm = getattr(frappe.local, "login_manager", None) or login_manager
-            if lm and hasattr(lm, "logout"):
+        if status and (status["state"] == "expired" or status.get("lockdown_active")):
+            _clear_partial_session(user=user)
+            if login_manager and hasattr(login_manager, "logout"):
                 try:
-                    lm.logout(user=user)
+                    login_manager.logout(user=user)
                 except Exception:
                     pass
-            raise frappe.AuthenticationError("Subscription expired. Only Administrator can log in.")
+            frappe.local.response["http_status_code"] = 403
+            frappe.local.response["billing_locked"] = True
+            frappe.local.response["redirect_url"] = REDIRECT_URL
+            raise frappe.AuthenticationError(LOCKED_MESSAGE)
     except frappe.AuthenticationError:
         raise
     except Exception:
         _safe_log_error("Billing App Login Hook Error")
 
 
+validate_login_access = validate_auth_attempt
+
+
 def enforce_subscription_redirect():
-    """Redirect non-Administrator sessions to /billing-page and reject API calls when expired."""
+    """Block non-Administrator /api/method/login POSTs and redirect active sessions when expired."""
     try:
         if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
             return
@@ -215,29 +315,45 @@ def enforce_subscription_redirect():
         if not _is_system_ready():
             return
 
+        path = frappe.request.path or ""
+        method = (frappe.request.method or "").upper()
+        cmd = frappe.form_dict.get("cmd") if getattr(frappe, "form_dict", None) else None
+
+        # Pre-auth intercept on /api/method/login POST before LoginManager runs
+        if method == "POST" and (path == "/api/method/login" or cmd == "login"):
+            usr = _extract_login_usr()
+            if usr and not _is_admin_identifier(usr):
+                status = get_billing_settings_status()
+                if status and (status["state"] == "expired" or status.get("lockdown_active")):
+                    _clear_partial_session(user=usr)
+                    frappe.local.response["http_status_code"] = 403
+                    frappe.local.response["billing_locked"] = True
+                    frappe.local.response["redirect_url"] = REDIRECT_URL
+                    frappe.throw(LOCKED_MESSAGE, exc=frappe.PermissionError)
+            return
+
         user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
         if not user or user in ("Administrator", "Guest"):
             return
 
-        path = frappe.request.path or ""
         if _is_exempt_path(path):
             return
 
         status = get_billing_settings_status()
-        if not status or status["state"] != "expired":
+        if not status or not (status["state"] == "expired" or status.get("lockdown_active")):
             return
 
         if _is_api_request(path):
-            frappe.throw(
-                "Subscription expired. Only Administrator can access this site.",
-                exc=frappe.PermissionError,
-            )
+            frappe.local.response["http_status_code"] = 403
+            frappe.local.response["billing_locked"] = True
+            frappe.local.response["redirect_url"] = REDIRECT_URL
+            frappe.throw(LOCKED_MESSAGE, exc=frappe.PermissionError)
 
         frappe.flags.redirect_location = REDIRECT_URL
         frappe.local.response["type"] = "redirect"
         frappe.local.response["location"] = REDIRECT_URL
         raise frappe.Redirect
-    except (frappe.Redirect, frappe.PermissionError):
+    except (frappe.Redirect, frappe.PermissionError, frappe.AuthenticationError):
         raise
     except Exception:
         _safe_log_error("Billing App Request Hook Error")
@@ -245,46 +361,64 @@ def enforce_subscription_redirect():
 
 @frappe.whitelist(allow_guest=True)
 def get_billing_state():
-    """Guest-accessible endpoint returning non-sensitive subscription state and countdown."""
+    """Fail-safe guest endpoint returning subscription state and countdown for popup/login."""
     user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
     is_admin = user == "Administrator"
     is_guest = not user or user == "Guest"
 
-    default_payload = {
-        "is_enabled": False,
-        "show_popup": False,
-        "state": "active",
-        "mode": "normal",
+    failsafe_payload = {
+        "is_enabled": True,
+        "show_popup": True,
+        "state": "warning",
+        "mode": "warning",
+        "lockdown_active": False,
         "is_admin": is_admin,
         "is_guest": is_guest,
         "remaining_seconds": 0,
         "seconds_left": 0,
         "end_date": None,
         "grace_end_date": None,
-        "notification_text": "",
+        "message": DEFAULT_MESSAGE,
+        "notification_text": DEFAULT_MESSAGE,
         "banner_image": None,
         "redirect_url": REDIRECT_URL,
         "show_popup_to_admin": True,
     }
 
     try:
+        if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
+            return failsafe_payload
+        if not getattr(frappe, "db", None) or not frappe.db.table_exists("tabSingles"):
+            return failsafe_payload
+
         status = get_billing_settings_status()
         if not status:
-            return default_payload
+            # Explicit disable (is_enabled == 0 with lockdown_mode == 0)
+            return {
+                **failsafe_payload,
+                "is_enabled": False,
+                "show_popup": False,
+                "state": "active",
+                "mode": "active",
+                "message": "",
+                "notification_text": "",
+            }
 
         state = status["state"]
         remaining_seconds = status["remaining_seconds"]
         return {
-            "is_enabled": True,
-            "show_popup": state in ("warning", "grace", "expired"),
+            "is_enabled": status["is_enabled"],
+            "show_popup": status["show_popup"],
             "state": state,
             "mode": state,
+            "lockdown_active": status["lockdown_active"],
             "is_admin": is_admin,
             "is_guest": is_guest,
             "remaining_seconds": remaining_seconds,
             "seconds_left": remaining_seconds,
             "end_date": status["end_date"],
             "grace_end_date": status["grace_end_date"],
+            "message": status["notification_text"],
             "notification_text": status["notification_text"],
             "banner_image": status["banner_image"],
             "redirect_url": REDIRECT_URL,
@@ -292,7 +426,27 @@ def get_billing_state():
         }
     except Exception:
         _safe_log_error("Billing App API Error")
-        return default_payload
+        return failsafe_payload
+
+
+def inject_billing_website_context(context):
+    """Inject fail-safe billing state into website and /login Jinja context."""
+    try:
+        if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
+            return
+        if not getattr(frappe, "db", None):
+            return
+
+        payload = get_billing_state()
+        context["billing_state"] = payload
+
+        safe_json = json.dumps(payload).replace("</", "<\\/")
+        existing_head = context.get("head_html") or ""
+        snippet = f"<script>window.__BILLING_STATE__ = {safe_json};</script>"
+        if "window.__BILLING_STATE__" not in existing_head:
+            context["head_html"] = f"{existing_head}\n{snippet}" if existing_head else snippet
+    except Exception:
+        _safe_log_error("Billing App Website Context Error")
 
 
 # Backwards-compatible aliases for cached hook references during bench update
