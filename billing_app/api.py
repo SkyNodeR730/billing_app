@@ -184,7 +184,7 @@ def enforce_subscription_redirect():
 
 @frappe.whitelist(allow_guest=True)
 def get_billing_state():
-    """Guest-accessible endpoint called by billing_popup.js for banner state."""
+    """Guest-accessible endpoint called by billing_popup.bundle.js for banner state."""
     try:
         status = get_billing_settings_status()
         if not status:
