@@ -4,99 +4,44 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "is_enabled",
-  "force_lock",
-  "lockdown_mode",
   "billing_dates_section",
-  "billing_start_date",
-  "billing_end_date",
-  "grace_period_days",
-  "cycle_state_section",
-  "current_state",
-  "last_notified_cycle",
-  "dismissed_for_cycle",
+  "start_date",
+  "end_date",
+  "grace_days",
   "modal_content_section",
   "logo",
   "warning_title",
   "warning_message",
-  "notification_text",
-  "popup_message",
-  "banner_image",
-  "show_popup_to_admin"
+  "notification_text"
  ],
  "fields": [
-  {
-   "default": "1",
-   "fieldname": "is_enabled",
-   "fieldtype": "Check",
-   "label": "Enable Billing Tracking"
-  },
-  {
-   "default": "0",
-   "description": "Explicit manual lock toggle for testing. Keeps non-Administrator users blocked even when billing dates are in the future until unchecked.",
-   "fieldname": "force_lock",
-   "fieldtype": "Check",
-   "label": "Force Lock (Manual Override)"
-  },
-  {
-   "default": "0",
-   "description": "Cycle lockdown override (automatically cleared when billing dates roll forward into an active/warning/grace cycle unless toggled in the same save).",
-   "fieldname": "lockdown_mode",
-   "fieldtype": "Check",
-   "label": "Lockdown Mode (Block Non-Admin Logins)"
-  },
   {
    "fieldname": "billing_dates_section",
    "fieldtype": "Section Break",
    "label": "Billing Dates"
   },
   {
-   "fieldname": "billing_start_date",
+   "fieldname": "start_date",
    "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "Billing Start Date"
+   "label": "Start Date"
   },
   {
-   "fieldname": "billing_end_date",
+   "fieldname": "end_date",
    "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "Billing End Date"
+   "label": "End Date"
   },
   {
    "default": "0",
-   "fieldname": "grace_period_days",
+   "fieldname": "grace_days",
    "fieldtype": "Int",
-   "label": "Grace Period (Days)"
-  },
-  {
-   "fieldname": "cycle_state_section",
-   "fieldtype": "Section Break",
-   "label": "Cycle State & Tracking"
-  },
-  {
-   "fieldname": "current_state",
-   "fieldtype": "Data",
-   "label": "Current Billing State",
-   "read_only": 1
-  },
-  {
-   "fieldname": "last_notified_cycle",
-   "fieldtype": "Data",
-   "hidden": 1,
-   "label": "Last Notified Cycle",
-   "read_only": 1
-  },
-  {
-   "fieldname": "dismissed_for_cycle",
-   "fieldtype": "Data",
-   "hidden": 1,
-   "label": "Dismissed For Cycle",
-   "read_only": 1
+   "label": "Grace Days"
   },
   {
    "fieldname": "modal_content_section",
    "fieldtype": "Section Break",
-   "label": "Modal Content"
+   "label": "Popup & Notification Content"
   },
   {
    "description": "Optional custom logo at the top of the popup modal and /billing-page. Defaults to /assets/billing_app/images/billing_logo.png.",
@@ -119,34 +64,15 @@
    "label": "Warning Message"
   },
   {
-   "description": "Prominent notification message shown during grace period and expired states.",
+   "description": "Notification message shown during grace period and expired states.",
    "fieldname": "notification_text",
    "fieldtype": "Small Text",
    "label": "Notification Text"
-  },
-  {
-   "description": "Legacy message fallback synced automatically with Notification Text.",
-   "fieldname": "popup_message",
-   "fieldtype": "Small Text",
-   "hidden": 1,
-   "label": "Legacy Popup Message"
-  },
-  {
-   "fieldname": "banner_image",
-   "fieldtype": "Attach Image",
-   "label": "Banner Image"
-  },
-  {
-   "default": "1",
-   "description": "Show warning/grace countdown modal to Administrator as well.",
-   "fieldname": "show_popup_to_admin",
-   "fieldtype": "Check",
-   "label": "Show Popup to Administrator"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 03:35:00.000000",
+ "modified": "2026-12-24 03:50:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",

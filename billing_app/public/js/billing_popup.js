@@ -22,7 +22,6 @@ var STORAGE_COUNTDOWN_KEY = "sns_billing_countdown_state";
 var STORAGE_DISMISSED_PREFIX = "sns_billing_dismissed::";
 
 var FALLBACK_STATE = {
-    is_enabled: false,
     show_popup: false,
     show_countdown: false,
     allow_dismiss: true,
@@ -30,7 +29,6 @@ var FALLBACK_STATE = {
     mode: "active",
     is_expired: false,
     block_non_admin_login: false,
-    lockdown_active: false,
     cycle_key: "failsafe",
     is_admin: false,
     is_guest: true,
@@ -42,7 +40,6 @@ var FALLBACK_STATE = {
     notification_text: DEFAULT_WARNING_MESSAGE,
     message: DEFAULT_WARNING_MESSAGE,
     redirect_url: "/billing-page",
-    show_popup_to_admin: true,
 };
 
 function pad(n) {
@@ -148,12 +145,7 @@ function getCycleStateKey(msg) {
 function isLockedState(msg) {
     if (!msg) return false;
     var state = msg.state || msg.mode || "";
-    return (
-        state === "expired" ||
-        Boolean(msg.is_expired) ||
-        Boolean(msg.block_non_admin_login) ||
-        Boolean(msg.lockdown_active)
-    );
+    return state === "expired" || Boolean(msg.is_expired) || Boolean(msg.block_non_admin_login);
 }
 
 function resolvePopupTitle(data) {
@@ -705,12 +697,7 @@ function applyBillingState(msg) {
     var pathname = window.location.pathname || "";
     var onAuthRoute = isAuthRoute(pathname);
 
-    if (!msg.is_enabled && !isLocked) {
-        removeBanner(false);
-        return;
-    }
-
-    if (msg.is_admin && !msg.show_popup_to_admin) {
+    if (!msg.show_popup && !isLocked) {
         removeBanner(false);
         return;
     }

@@ -515,8 +515,8 @@ html, body {
         return;
       }
 
-      if (res.is_enabled && res.seconds_left !== undefined) {
-         secondsLeft = parseInt(res.seconds_left, 10);
+      if (res.grace_remaining_seconds !== undefined || res.seconds_left !== undefined) {
+         secondsLeft = parseInt(res.grace_remaining_seconds !== undefined ? res.grace_remaining_seconds : res.seconds_left, 10) || 0;
       } else {
          secondsLeft = 0; 
       }

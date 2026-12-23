@@ -763,16 +763,16 @@ html, body {
     .then(r => r.json())
     .then(data => {
       const res = data.message || {};
-      if (res.is_enabled && res.show_popup) {
+      if (res.show_popup) {
          // Show notification tab by default
          switchTab('notification');
          const tabSwitcher = document.querySelector('.tab-switcher');
          if (tabSwitcher) tabSwitcher.style.display = 'none';
 
          // Override text if provided from Billing App Settings
-         if (res.notification_text) {
+         if (res.popup_message || res.notification_text) {
              const descNode = document.querySelector('.banner-desc');
-             if (descNode) descNode.textContent = res.notification_text;
+             if (descNode) descNode.textContent = res.popup_message || res.notification_text;
          }
 
          if (res.seconds_left !== undefined) {

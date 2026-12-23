@@ -10,7 +10,7 @@ from billing_app.api import (
 
 
 def get_context(context):
-    """Populate live billing page template context, 2-day warning copy, and grace metadata."""
+    """Populate date-driven billing page template context and grace countdown metadata."""
     context.no_cache = 1
     context.show_sidebar = False
     context.show_footer = False
@@ -19,7 +19,6 @@ def get_context(context):
     user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
     is_admin = user == "Administrator"
 
-    context.is_enabled = False
     context.mode = "active"
     context.is_expired = False
     context.is_admin = is_admin
@@ -35,16 +34,14 @@ def get_context(context):
     context.popup_title = DEFAULT_WARNING_TITLE
     context.notification_text = DEFAULT_MESSAGE
     context.logo_url = DEFAULT_LOGO_URL
-    context.banner_image = None
     context.access_blocked = False
     context.status = frappe.request.args.get("status", "") if getattr(frappe, "request", None) else ""
 
     try:
-        status = get_billing_settings_status(include_disabled=True)
+        status = get_billing_settings_status()
         if not status:
             return
 
-        context.is_enabled = status["is_enabled"]
         context.mode = status["state"]
         context.is_expired = bool(status.get("is_expired") or status["state"] == "expired")
         context.show_countdown = bool(status.get("show_countdown"))
@@ -62,7 +59,6 @@ def get_context(context):
         else:
             context.notification_text = status.get("notification_text") or DEFAULT_MESSAGE
         context.logo_url = status.get("logo_url") or DEFAULT_LOGO_URL
-        context.banner_image = status["banner_image"]
 
         if context.is_expired and not is_admin:
             context.access_blocked = True

@@ -3,7 +3,7 @@ from frappe.utils import add_days, today
 
 
 def after_install():
-    """Create default Billing App Settings after installation when schema is ready."""
+    """Create default date-driven Billing App Settings after installation when schema is ready."""
     try:
         if not getattr(frappe, "db", None):
             return
@@ -13,13 +13,12 @@ def after_install():
             return
 
         doc = frappe.get_single("Billing App Settings")
-        # Only set defaults if billing has not been configured yet
-        if not doc.billing_end_date:
-            doc.is_enabled = 1
-            # Set end date to 2 days ago so grace period banner is immediately testable
-            doc.billing_start_date = add_days(today(), -32)
-            doc.billing_end_date = add_days(today(), -2)
-            doc.grace_period_days = 7
+        if not doc.end_date:
+            doc.start_date = add_days(today(), -32)
+            doc.end_date = add_days(today(), -2)
+            doc.grace_days = 7
+            doc.warning_title = "Subscription Expiring Soon"
+            doc.warning_message = "Subscription notice: please review your billing status."
             doc.notification_text = (
                 "Your subscription has expired. Please contact the administrator "
                 "to renew and restore full access."
