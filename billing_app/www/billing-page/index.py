@@ -1,6 +1,6 @@
 import frappe
 
-from billing_app.api import _safe_log_error, get_billing_settings_status
+from billing_app.api import DEFAULT_LOGO_URL, DEFAULT_MESSAGE, _safe_log_error, get_billing_settings_status
 
 
 def get_context(context):
@@ -15,7 +15,8 @@ def get_context(context):
     context.seconds_left = 0
     context.end_date = None
     context.grace_end_date = None
-    context.notification_text = "Your subscription renewal is due soon."
+    context.notification_text = DEFAULT_MESSAGE
+    context.logo_url = DEFAULT_LOGO_URL
     context.banner_image = None
     context.access_blocked = False
     context.status = frappe.request.args.get("status", "") if getattr(frappe, "request", None) else ""
@@ -31,6 +32,7 @@ def get_context(context):
         context.end_date = status.get("end_date")
         context.grace_end_date = status.get("grace_end_date")
         context.notification_text = status["notification_text"] or context.notification_text
+        context.logo_url = status.get("logo_url") or DEFAULT_LOGO_URL
         context.banner_image = status["banner_image"]
 
         user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None

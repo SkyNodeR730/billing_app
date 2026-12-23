@@ -11,7 +11,9 @@
   "billing_end_date",
   "grace_period_days",
   "modal_content_section",
+  "logo",
   "notification_text",
+  "popup_message",
   "banner_image",
   "show_popup_to_admin"
  ],
@@ -58,10 +60,23 @@
    "label": "Modal Content"
   },
   {
-   "description": "Custom message to show inside the popup.",
+   "description": "Optional custom logo at the top of the popup modal and /billing-page. Defaults to /assets/billing_app/images/billing_logo.png.",
+   "fieldname": "logo",
+   "fieldtype": "Attach Image",
+   "label": "Logo"
+  },
+  {
+   "description": "Prominent notification message shown inside the popup modal and /billing-page.",
    "fieldname": "notification_text",
-   "fieldtype": "Text",
+   "fieldtype": "Small Text",
    "label": "Notification Text"
+  },
+  {
+   "description": "Legacy message fallback synced automatically with Notification Text.",
+   "fieldname": "popup_message",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Legacy Popup Message"
   },
   {
    "fieldname": "banner_image",
@@ -78,7 +93,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 03:05:00.000000",
+ "modified": "2026-12-24 03:15:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",

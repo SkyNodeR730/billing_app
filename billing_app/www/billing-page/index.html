@@ -17,10 +17,8 @@
     <!-- Close button (hidden in lockout mode via JS) -->
     <button id="billing-close-btn" class="billing-page-close" aria-label="Close">&times;</button>
 
-    <!-- Optional banner image -->
-    {% if banner_image %}
-    <img src="{{ banner_image }}" alt="Billing Banner" class="billing-page-banner">
-    {% endif %}
+    <!-- Centered top logo with default fallback -->
+    <img id="billing-page-logo" class="billing-modal-logo" src="{{ logo_url or '/assets/billing_app/images/billing_logo.png' }}" alt="Billing Logo">
 
     <!-- Status badge -->
     <div id="billing-badge" class="billing-page-badge
@@ -37,11 +35,13 @@
     <!-- Heading -->
     <h1 class="billing-page-heading">Subscription Notice</h1>
 
-    <!-- Notification text from settings -->
-    <p class="billing-page-text">{{ notification_text }}</p>
+    <!-- Prominent notification text block from settings -->
+    <div class="billing-page-notice-box">
+        <p class="billing-page-text">{{ notification_text }}</p>
+    </div>
 
     {% if end_date %}
-    <p class="billing-page-text" style="font-size: 13px; margin-top: -12px; margin-bottom: 18px;">
+    <p class="billing-page-meta">
         End Date: <strong>{{ end_date }}</strong>
         {% if grace_end_date %} &middot; Grace End: <strong>{{ grace_end_date }}</strong>{% endif %}
     </p>

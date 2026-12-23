@@ -10,3 +10,11 @@
 *.html text=auto eol=lf
 *.sh text=auto eol=lf
 *.toml text=auto eol=lf
+*.svg text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary

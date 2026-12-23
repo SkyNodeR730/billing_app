@@ -97,11 +97,27 @@
 }
 
 /* Notification text */
+.billing-page-notice-box {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin-bottom: 18px;
+}
+
 .billing-page-text {
     font-size: 15px;
-    color: #94a3b8;
+    color: #e2e8f0;
     line-height: 1.6;
-    margin-bottom: 24px;
+    margin: 0;
+    white-space: pre-line;
+    word-break: break-word;
+}
+
+.billing-page-meta {
+    font-size: 13px;
+    color: #94a3b8;
+    margin: 0 0 18px;
 }
 
 /* Timer label */

@@ -12,6 +12,20 @@
     var closeBtn  = document.getElementById("billing-close-btn");
     var okBtn     = document.getElementById("billing-ok-btn");
     var timerEl   = document.getElementById("billing-timer");
+    var logoEl    = document.getElementById("billing-page-logo");
+
+    var DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png";
+
+    if (logoEl) {
+        logoEl.addEventListener("error", function () {
+            if (!logoEl.dataset.fallbackTried && logoEl.getAttribute("src") !== DEFAULT_LOGO_URL) {
+                logoEl.dataset.fallbackTried = "1";
+                logoEl.src = DEFAULT_LOGO_URL;
+            } else {
+                logoEl.style.display = "none";
+            }
+        });
+    }
 
     // ── Countdown Timer ──────────────────────────────────────────────────────
 

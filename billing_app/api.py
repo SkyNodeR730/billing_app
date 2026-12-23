@@ -5,6 +5,7 @@ from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
 
 WARNING_DAYS = 3
 REDIRECT_URL = "/billing-page"
+DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png"
 DEFAULT_MESSAGE = "Subscription notice: please review your billing status."
 LOCKED_MESSAGE = "Subscription expired. Only Administrator can log in."
 
@@ -143,6 +144,18 @@ def _clear_partial_session(user=None):
             pass
 
 
+def _resolve_logo_url(doc):
+    """Return custom attached logo/banner URL or default static logo URL."""
+    custom_logo = (doc.get("logo") or doc.get("banner_image") or "").strip()
+    return custom_logo or DEFAULT_LOGO_URL
+
+
+def _resolve_notification_text(doc, fallback=DEFAULT_MESSAGE):
+    """Return trimmed notification_text (or legacy popup_message) with safe fallback."""
+    text = (doc.get("notification_text") or doc.get("popup_message") or "").strip()
+    return text or fallback
+
+
 def has_billing_settings_permission(doc=None, ptype="read", user=None):
     """Allow only Administrator to view or modify Billing App Settings."""
     target_user = user or (getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None)
@@ -170,14 +183,16 @@ def get_billing_settings_status(include_disabled=False):
                 "end_date": None,
                 "grace_end_date": None,
                 "notification_text": DEFAULT_MESSAGE,
+                "logo_url": DEFAULT_LOGO_URL,
                 "banner_image": None,
                 "show_popup_to_admin": True,
                 "show_popup": True,
             }
 
         doc = frappe.get_single("Billing App Settings")
-        notification_text = doc.notification_text or DEFAULT_MESSAGE
-        banner_image = doc.banner_image or None
+        notification_text = _resolve_notification_text(doc, DEFAULT_MESSAGE)
+        logo_url = _resolve_logo_url(doc)
+        banner_image = (doc.get("banner_image") or "").strip() or None
         raw_show_admin = doc.get("show_popup_to_admin")
         show_popup_to_admin = True if raw_show_admin is None else bool(int(raw_show_admin))
         lockdown_mode = bool(int(doc.get("lockdown_mode") or doc.get("block_non_admin_login") or 0))
@@ -197,7 +212,8 @@ def get_billing_settings_status(include_disabled=False):
                 "remaining_seconds": 0,
                 "end_date": end_str,
                 "grace_end_date": grace_str,
-                "notification_text": doc.notification_text or LOCKED_MESSAGE,
+                "notification_text": _resolve_notification_text(doc, LOCKED_MESSAGE),
+                "logo_url": logo_url,
                 "banner_image": banner_image,
                 "show_popup_to_admin": show_popup_to_admin,
                 "show_popup": True,
@@ -214,6 +230,7 @@ def get_billing_settings_status(include_disabled=False):
                 "end_date": str(getdate(doc.billing_end_date)) if doc.billing_end_date else None,
                 "grace_end_date": None,
                 "notification_text": notification_text,
+                "logo_url": logo_url,
                 "banner_image": banner_image,
                 "show_popup_to_admin": show_popup_to_admin,
                 "show_popup": False,
@@ -228,6 +245,7 @@ def get_billing_settings_status(include_disabled=False):
                 "end_date": None,
                 "grace_end_date": None,
                 "notification_text": notification_text,
+                "logo_url": logo_url,
                 "banner_image": banner_image,
                 "show_popup_to_admin": show_popup_to_admin,
                 "show_popup": True,
@@ -263,6 +281,7 @@ def get_billing_settings_status(include_disabled=False):
             "end_date": str(end_date_obj),
             "grace_end_date": str(getdate(grace_end_dt)),
             "notification_text": notification_text,
+            "logo_url": logo_url,
             "banner_image": banner_image,
             "show_popup_to_admin": show_popup_to_admin,
             "show_popup": True,
@@ -380,6 +399,7 @@ def get_billing_state():
         "grace_end_date": None,
         "message": DEFAULT_MESSAGE,
         "notification_text": DEFAULT_MESSAGE,
+        "logo_url": DEFAULT_LOGO_URL,
         "banner_image": None,
         "redirect_url": REDIRECT_URL,
         "show_popup_to_admin": True,
@@ -420,6 +440,7 @@ def get_billing_state():
             "grace_end_date": status["grace_end_date"],
             "message": status["notification_text"],
             "notification_text": status["notification_text"],
+            "logo_url": status["logo_url"],
             "banner_image": status["banner_image"],
             "redirect_url": REDIRECT_URL,
             "show_popup_to_admin": status["show_popup_to_admin"],
