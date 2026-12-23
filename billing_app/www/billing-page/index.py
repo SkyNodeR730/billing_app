@@ -4,16 +4,25 @@ from billing_app.api import DEFAULT_LOGO_URL, DEFAULT_MESSAGE, _safe_log_error, 
 
 
 def get_context(context):
-    """Populate live billing page template context and lock non-Administrator users when expired."""
+    """Populate live billing page template context and grace ISO countdown metadata."""
     context.no_cache = 1
     context.show_sidebar = False
     context.show_footer = False
     context.title = "Billing Notice"
 
+    user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
+    is_admin = user == "Administrator"
+
     context.is_enabled = False
     context.mode = "active"
     context.is_expired = False
+    context.is_admin = is_admin
+    context.show_countdown = False
     context.seconds_left = 0
+    context.grace_remaining_seconds = 0
+    context.server_now_iso = None
+    context.grace_start_iso = None
+    context.grace_end_iso = None
     context.cycle_key = ""
     context.end_date = None
     context.grace_end_date = None
@@ -31,7 +40,12 @@ def get_context(context):
         context.is_enabled = status["is_enabled"]
         context.mode = status["state"]
         context.is_expired = bool(status.get("is_expired") or status["state"] == "expired")
-        context.seconds_left = status["remaining_seconds"]
+        context.show_countdown = bool(status.get("show_countdown"))
+        context.grace_remaining_seconds = int(status.get("grace_remaining_seconds") or 0)
+        context.seconds_left = context.grace_remaining_seconds
+        context.server_now_iso = status.get("server_now_iso")
+        context.grace_start_iso = status.get("grace_start_iso")
+        context.grace_end_iso = status.get("grace_end_iso")
         context.cycle_key = status.get("cycle_key") or ""
         context.end_date = status.get("end_date")
         context.grace_end_date = status.get("grace_end_date")
@@ -39,8 +53,7 @@ def get_context(context):
         context.logo_url = status.get("logo_url") or DEFAULT_LOGO_URL
         context.banner_image = status["banner_image"]
 
-        user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
-        if context.is_expired and user != "Administrator":
+        if context.is_expired and not is_admin:
             context.access_blocked = True
     except Exception:
         _safe_log_error("Billing Page Context Error")

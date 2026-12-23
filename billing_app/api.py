@@ -1,6 +1,5 @@
 from datetime import datetime, time
 import json
-import math
 
 import frappe
 from frappe.utils import add_to_date, cint, get_datetime, getdate, now_datetime
@@ -98,27 +97,41 @@ def _to_naive_dt(value):
     return dt
 
 
+def _truncate_ms(dt):
+    """Align datetime to whole milliseconds for consistent server/JS ISO comparisons."""
+    return dt.replace(microsecond=(dt.microsecond // 1000) * 1000)
+
+
 def _start_of_day(value):
-    """Return 00:00:00 naive datetime for a date."""
+    """Return 00:00:00.000 naive datetime for a date."""
     return datetime.combine(getdate(value), time.min)
 
 
 def _end_of_day(value):
-    """Return 23:59:59.999999 naive datetime so the final date is inclusive."""
-    return datetime.combine(getdate(value), time.max)
+    """Return 23:59:59.999 naive datetime so the final date is inclusive end-of-day."""
+    return datetime.combine(getdate(value), time(23, 59, 59, 999000))
 
 
-def _ceil_seconds_left(target_dt, now_dt):
-    """Return non-negative whole seconds remaining until target_dt without premature zero."""
-    diff = (target_dt - now_dt).total_seconds()
-    if diff <= 0:
-        return 0
-    return max(1, int(math.ceil(diff)))
+def _to_site_iso(dt_value):
+    """Format naive site-timezone datetime as ISO-8601 with site timezone offset."""
+    if dt_value is None:
+        return None
+    dt = _truncate_ms(_to_naive_dt(dt_value))
+    try:
+        tz_name = frappe.utils.get_system_timezone() if hasattr(frappe.utils, "get_system_timezone") else None
+        if tz_name:
+            from zoneinfo import ZoneInfo
+
+            return dt.replace(tzinfo=ZoneInfo(tz_name)).isoformat(timespec="milliseconds")
+    except Exception:
+        pass
+    return dt.isoformat(timespec="milliseconds")
 
 
 def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_period_days=0, now_dt=None):
-    """Compute live cycle state, inclusive grace end, remaining seconds, and cycle key."""
-    now = _to_naive_dt(now_dt) if now_dt is not None else _to_naive_dt(now_datetime())
+    """Compute live cycle state, inclusive grace boundaries, ISO timestamps, and cycle key."""
+    now = _truncate_ms(_to_naive_dt(now_dt) if now_dt is not None else _to_naive_dt(now_datetime()))
+    server_now_iso = _to_site_iso(now)
     grace_days = max(0, cint(grace_period_days or 0))
     start_obj = getdate(billing_start_date) if billing_start_date else None
     start_str = str(start_obj) if start_obj else None
@@ -131,6 +144,8 @@ def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_pe
             "is_expired": False,
             "block_non_admin_login": False,
             "show_popup": not is_future_start,
+            "show_countdown": False,
+            "grace_remaining_seconds": 0,
             "remaining_seconds": 0,
             "start_date": start_str,
             "end_date": None,
@@ -138,33 +153,47 @@ def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_pe
             "grace_days": grace_days,
             "cycle_key": f"{start_str or ''}:",
             "server_time": str(now),
+            "server_now_iso": server_now_iso,
+            "grace_start_iso": None,
+            "grace_end_iso": None,
         }
 
     end_obj = getdate(billing_end_date)
     end_eod = _end_of_day(end_obj)
+    grace_start_dt = _start_of_day(getdate(add_to_date(end_obj, days=1)))
     grace_end_obj = getdate(add_to_date(end_obj, days=grace_days))
-    grace_end_eod = _end_of_day(grace_end_obj)
+    grace_end_dt = _end_of_day(grace_end_obj)
     warning_start_dt = _start_of_day(getdate(add_to_date(end_obj, days=-WARNING_DAYS)))
 
     end_str = str(end_obj)
     grace_end_str = str(grace_end_obj)
     cycle_key = f"{start_str or ''}:{end_str}"
+    grace_start_iso = _to_site_iso(grace_start_dt)
+    grace_end_iso = _to_site_iso(grace_end_dt)
 
-    if now > grace_end_eod:
+    if now > grace_end_dt:
         state = "expired"
+        grace_remaining_seconds = 0
         remaining_seconds = 0
+        show_countdown = True
         show_popup = True
     elif now > end_eod:
         state = "grace"
-        remaining_seconds = _ceil_seconds_left(grace_end_eod, now)
+        grace_remaining_seconds = max(0, int((grace_end_dt - now).total_seconds()))
+        remaining_seconds = grace_remaining_seconds
+        show_countdown = True
         show_popup = True
     elif now >= warning_start_dt:
         state = "warning"
-        remaining_seconds = _ceil_seconds_left(end_eod, now)
+        grace_remaining_seconds = 0
+        remaining_seconds = max(0, int((end_eod - now).total_seconds()))
+        show_countdown = False
         show_popup = True
     else:
         state = "active"
-        remaining_seconds = _ceil_seconds_left(end_eod, now)
+        grace_remaining_seconds = 0
+        remaining_seconds = 0
+        show_countdown = False
         show_popup = False
 
     return {
@@ -172,6 +201,8 @@ def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_pe
         "is_expired": state == "expired",
         "block_non_admin_login": state == "expired",
         "show_popup": show_popup,
+        "show_countdown": show_countdown,
+        "grace_remaining_seconds": grace_remaining_seconds,
         "remaining_seconds": remaining_seconds,
         "start_date": start_str,
         "end_date": end_str,
@@ -179,6 +210,9 @@ def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_pe
         "grace_days": grace_days,
         "cycle_key": cycle_key,
         "server_time": str(now),
+        "server_now_iso": server_now_iso,
+        "grace_start_iso": grace_start_iso,
+        "grace_end_iso": grace_end_iso,
     }
 
 
@@ -249,7 +283,7 @@ def has_billing_settings_permission(doc=None, ptype="read", user=None):
 
 
 def get_billing_settings_status(include_disabled=False):
-    """Re-evaluate billing state, manual overrides, and cycle dates dynamically from DB."""
+    """Re-evaluate billing state, manual overrides, and grace countdown metadata dynamically."""
     try:
         if not _is_system_ready():
             return None
@@ -263,6 +297,7 @@ def get_billing_settings_status(include_disabled=False):
         if not has_singles_row:
             if not include_disabled:
                 return None
+            now = _truncate_ms(_to_naive_dt(now_datetime()))
             return {
                 "is_enabled": True,
                 "state": "active",
@@ -270,6 +305,8 @@ def get_billing_settings_status(include_disabled=False):
                 "block_non_admin_login": False,
                 "lockdown_active": False,
                 "force_lock": False,
+                "show_countdown": False,
+                "grace_remaining_seconds": 0,
                 "remaining_seconds": 0,
                 "start_date": None,
                 "end_date": None,
@@ -281,7 +318,10 @@ def get_billing_settings_status(include_disabled=False):
                 "banner_image": None,
                 "show_popup_to_admin": True,
                 "show_popup": False,
-                "server_time": str(_to_naive_dt(now_datetime())),
+                "server_time": str(now),
+                "server_now_iso": _to_site_iso(now),
+                "grace_start_iso": None,
+                "grace_end_iso": None,
             }
 
         frappe.clear_document_cache("Billing App Settings", "Billing App Settings")
@@ -300,7 +340,6 @@ def get_billing_settings_status(include_disabled=False):
 
         force_lock = bool(cint(doc.get("force_lock") or 0))
         lockdown_mode = bool(cint(doc.get("lockdown_mode") or doc.get("block_non_admin_login") or 0))
-        manual_lock = force_lock or lockdown_mode
         is_enabled = bool(cint(doc.get("is_enabled")) if doc.get("is_enabled") is not None else True)
 
         if force_lock or (is_enabled and lockdown_mode):
@@ -311,6 +350,8 @@ def get_billing_settings_status(include_disabled=False):
                 "block_non_admin_login": True,
                 "lockdown_active": True,
                 "force_lock": force_lock,
+                "show_countdown": True,
+                "grace_remaining_seconds": 0,
                 "remaining_seconds": 0,
                 "start_date": cycle["start_date"],
                 "end_date": cycle["end_date"],
@@ -323,6 +364,9 @@ def get_billing_settings_status(include_disabled=False):
                 "show_popup_to_admin": show_popup_to_admin,
                 "show_popup": True,
                 "server_time": cycle["server_time"],
+                "server_now_iso": cycle["server_now_iso"],
+                "grace_start_iso": cycle["grace_start_iso"],
+                "grace_end_iso": cycle["grace_end_iso"],
             }
 
         if not is_enabled:
@@ -335,6 +379,8 @@ def get_billing_settings_status(include_disabled=False):
                 "block_non_admin_login": False,
                 "lockdown_active": False,
                 "force_lock": False,
+                "show_countdown": False,
+                "grace_remaining_seconds": 0,
                 "remaining_seconds": 0,
                 "start_date": cycle["start_date"],
                 "end_date": cycle["end_date"],
@@ -347,6 +393,9 @@ def get_billing_settings_status(include_disabled=False):
                 "show_popup_to_admin": show_popup_to_admin,
                 "show_popup": False,
                 "server_time": cycle["server_time"],
+                "server_now_iso": cycle["server_now_iso"],
+                "grace_start_iso": cycle["grace_start_iso"],
+                "grace_end_iso": cycle["grace_end_iso"],
             }
 
         return {
@@ -356,6 +405,8 @@ def get_billing_settings_status(include_disabled=False):
             "block_non_admin_login": cycle["block_non_admin_login"],
             "lockdown_active": cycle["is_expired"],
             "force_lock": force_lock,
+            "show_countdown": cycle["show_countdown"],
+            "grace_remaining_seconds": cycle["grace_remaining_seconds"],
             "remaining_seconds": cycle["remaining_seconds"],
             "start_date": cycle["start_date"],
             "end_date": cycle["end_date"],
@@ -370,6 +421,9 @@ def get_billing_settings_status(include_disabled=False):
             "show_popup_to_admin": show_popup_to_admin,
             "show_popup": cycle["show_popup"],
             "server_time": cycle["server_time"],
+            "server_now_iso": cycle["server_now_iso"],
+            "grace_start_iso": cycle["grace_start_iso"],
+            "grace_end_iso": cycle["grace_end_iso"],
         }
     except Exception:
         _safe_log_error("Billing App Status Error")
@@ -473,7 +527,7 @@ def enforce_subscription_redirect():
 
 @frappe.whitelist(allow_guest=True)
 def get_billing_state():
-    """Return live server-evaluated billing cycle state, expiry status, and cycle_key."""
+    """Return live server-evaluated billing cycle state and grace ISO countdown metadata."""
     user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
     is_admin = _is_admin_identifier(user)
     is_guest = not user or user == "Guest"
@@ -481,6 +535,7 @@ def get_billing_state():
     failsafe_payload = {
         "is_enabled": True,
         "show_popup": False,
+        "show_countdown": False,
         "state": "active",
         "mode": "active",
         "is_expired": False,
@@ -489,6 +544,7 @@ def get_billing_state():
         "force_lock": False,
         "is_admin": is_admin,
         "is_guest": is_guest,
+        "grace_remaining_seconds": 0,
         "remaining_seconds": 0,
         "seconds_left": 0,
         "start_date": None,
@@ -496,6 +552,9 @@ def get_billing_state():
         "grace_end_date": None,
         "grace_days": 0,
         "cycle_key": "failsafe",
+        "server_now_iso": None,
+        "grace_start_iso": None,
+        "grace_end_iso": None,
         "message": DEFAULT_MESSAGE,
         "notification_text": DEFAULT_MESSAGE,
         "logo_url": DEFAULT_LOGO_URL,
@@ -516,10 +575,11 @@ def get_billing_state():
             return failsafe_payload
 
         state = status["state"]
-        remaining_seconds = status["remaining_seconds"]
+        grace_remaining_seconds = status["grace_remaining_seconds"]
         return {
             "is_enabled": status["is_enabled"],
             "show_popup": status["show_popup"],
+            "show_countdown": status["show_countdown"],
             "state": state,
             "mode": state,
             "is_expired": status["is_expired"],
@@ -528,13 +588,17 @@ def get_billing_state():
             "force_lock": status["force_lock"],
             "is_admin": is_admin,
             "is_guest": is_guest,
-            "remaining_seconds": remaining_seconds,
-            "seconds_left": remaining_seconds,
+            "grace_remaining_seconds": grace_remaining_seconds,
+            "remaining_seconds": status["remaining_seconds"],
+            "seconds_left": grace_remaining_seconds if state == "grace" else 0,
             "start_date": status["start_date"],
             "end_date": status["end_date"],
             "grace_end_date": status["grace_end_date"],
             "grace_days": status["grace_days"],
             "cycle_key": status["cycle_key"],
+            "server_now_iso": status["server_now_iso"],
+            "grace_start_iso": status["grace_start_iso"],
+            "grace_end_iso": status["grace_end_iso"],
             "message": status["notification_text"],
             "notification_text": status["notification_text"],
             "logo_url": status["logo_url"],

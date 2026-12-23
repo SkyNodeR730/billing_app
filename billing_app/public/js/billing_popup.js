@@ -1,4 +1,4 @@
-// billing_popup.js — Cycle-Aware Billing Notification & Auto-Expiry Lockout Modal
+// billing_popup.js — Clock-Synced Grace Period Reverse Countdown & Auto-Lockout Modal
 // Bundled via billing_popup.bundle.js and loaded on Website, /login, and Desk routes.
 
 var _initialized = false;
@@ -7,8 +7,11 @@ var _pollInterval = null;
 var _latestState = null;
 var _activeCycleStateKey = null;
 var _renderedCycleStateKey = null;
+var _renderedGraceEndIso = null;
 var _hasAppliedBootState = false;
 var _lastPollAtMs = 0;
+var _clockOffsetMs = 0;
+var _clockOffsetSynced = false;
 
 var DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png";
 var STORAGE_ACTIVE_KEY = "sns_billing_active_cycle_state";
@@ -18,6 +21,7 @@ var STORAGE_DISMISSED_PREFIX = "sns_billing_dismissed::";
 var FALLBACK_STATE = {
     is_enabled: false,
     show_popup: false,
+    show_countdown: false,
     state: "active",
     mode: "active",
     is_expired: false,
@@ -26,6 +30,7 @@ var FALLBACK_STATE = {
     cycle_key: "failsafe",
     is_admin: false,
     is_guest: true,
+    grace_remaining_seconds: 0,
     remaining_seconds: 0,
     logo_url: DEFAULT_LOGO_URL,
     notification_text: "Subscription notice: please review your billing status.",
@@ -51,6 +56,55 @@ function escapeHtml(str) {
     var d = document.createElement("div");
     d.appendChild(document.createTextNode(String(str)));
     return d.innerHTML;
+}
+
+function syncClockOffset(data) {
+    if (_clockOffsetSynced || !data || !data.server_now_iso) return;
+    var serverNowMs = Date.parse(data.server_now_iso);
+    if (!isNaN(serverNowMs)) {
+        _clockOffsetMs = serverNowMs - Date.now();
+        _clockOffsetSynced = true;
+    }
+}
+
+function resolveGraceEndMs(data) {
+    if (data && data.grace_end_iso) {
+        var parsed = Date.parse(data.grace_end_iso);
+        if (!isNaN(parsed)) return parsed;
+    }
+    var fallbackSecs = parseInt(
+        (data && data.grace_remaining_seconds !== undefined
+            ? data.grace_remaining_seconds
+            : (data && data.remaining_seconds)) || 0,
+        10
+    ) || 0;
+    return Date.now() + _clockOffsetMs + fallbackSecs * 1000;
+}
+
+function getGraceRemainingMs(graceEndMs) {
+    return graceEndMs - (Date.now() + _clockOffsetMs);
+}
+
+function clearCountdownInterval() {
+    if (_countdownInterval) {
+        clearInterval(_countdownInterval);
+        _countdownInterval = null;
+    }
+    if (window.__snsBillingCountdownInterval) {
+        clearInterval(window.__snsBillingCountdownInterval);
+        window.__snsBillingCountdownInterval = null;
+    }
+}
+
+function clearPollInterval() {
+    if (_pollInterval) {
+        clearInterval(_pollInterval);
+        _pollInterval = null;
+    }
+    if (window.__snsBillingPollInterval) {
+        clearInterval(window.__snsBillingPollInterval);
+        window.__snsBillingPollInterval = null;
+    }
 }
 
 function readStore(store, key) {
@@ -141,15 +195,11 @@ function syncCycleStorage(msg, newKey) {
     writeStore(window.sessionStorage, STORAGE_ACTIVE_KEY, newKey);
     writeStore(window.localStorage, STORAGE_ACTIVE_KEY, newKey);
 
-    var secondsLeft = parseInt(
-        msg.remaining_seconds !== undefined ? msg.remaining_seconds : msg.seconds_left,
-        10
-    ) || 0;
-
-    if (msg.show_popup && !isLockedState(msg) && secondsLeft > 0) {
+    var state = msg.state || msg.mode || "";
+    if (state === "grace" && msg.show_countdown !== false) {
         var countdownPayload = JSON.stringify({
             cycle_state_key: newKey,
-            expires_at_ms: Date.now() + secondsLeft * 1000,
+            grace_end_ms: resolveGraceEndMs(msg),
         });
         writeStore(window.sessionStorage, STORAGE_COUNTDOWN_KEY + "::" + newKey, countdownPayload);
     } else {
@@ -287,7 +337,7 @@ function ensureStyles() {
         "#snsPopupBadge.snsExpired { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }" +
         "#snsPopupTitle { font-size: 24px; font-weight: 800; color: #f8fafc; margin: 0 0 12px 0; }" +
         "#snsPopupNoticeBox {" +
-            "width: 100%; max-width: 440px; margin: 0 auto 20px auto;" +
+            "width: 100%; max-width: 440px; margin: 0 auto 18px auto;" +
             "padding: 14px 18px; border-radius: 12px;" +
             "background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.14);" +
         "}" +
@@ -295,19 +345,24 @@ function ensureStyles() {
             "font-size: 15px; font-weight: 500; color: #e2e8f0; line-height: 1.6;" +
             "margin: 0; white-space: pre-line; word-break: break-word;" +
         "}" +
+        "#snsPopupCycleMeta {" +
+            "font-size: 12px; color: #94a3b8; margin: 0 0 18px 0;" +
+        "}" +
         "#snsPopupTimerWrap {" +
             "background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.3);" +
             "border-radius: 14px; padding: 16px 22px; width: 100%; max-width: 440px; margin-bottom: 20px;" +
         "}" +
         "#snsPopupTimerLabel {" +
-            "display: block; font-size: 11px; font-weight: 700; color: #94a3b8;" +
+            "display: block; font-size: 11px; font-weight: 700; color: #cbd5e1;" +
             "text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px;" +
         "}" +
         "#snsPopupTimer {" +
             "display: block; font-family: 'SF Mono', 'Courier New', monospace;" +
+            "font-variant-numeric: tabular-nums; font-feature-settings: 'tnum';" +
             "font-size: 28px; font-weight: 800; color: #f87171; letter-spacing: 1.5px;" +
             "animation: snsTimerPulse 2s infinite;" +
         "}" +
+        "#snsPopupTimer.snsTimerExpired { animation: none; color: #fca5a5; }" +
         "#snsPopupActions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }" +
         ".snsPopupBtn {" +
             "display: inline-flex; align-items: center; justify-content: center;" +
@@ -333,11 +388,9 @@ function attachLogoFallback(imgEl) {
 }
 
 function removeBanner(withAnimation) {
-    if (_countdownInterval) {
-        clearInterval(_countdownInterval);
-        _countdownInterval = null;
-    }
+    clearCountdownInterval();
     _renderedCycleStateKey = null;
+    _renderedGraceEndIso = null;
     var bd = document.getElementById("snsBannerBackdrop");
     if (!bd) return;
     if (withAnimation) {
@@ -355,23 +408,116 @@ function dismissBanner(cycleStateKey) {
     removeBanner(true);
 }
 
+function flipModalToExpired(data) {
+    var badgeEl = document.getElementById("snsPopupBadge");
+    if (badgeEl) {
+        badgeEl.className = "snsExpired";
+        badgeEl.textContent = "Subscription Expired";
+    }
+
+    var titleEl = document.getElementById("snsPopupTitle");
+    if (titleEl) {
+        titleEl.textContent = "Subscription Expired";
+    }
+
+    var labelEl = document.getElementById("snsPopupTimerLabel");
+    if (labelEl) {
+        labelEl.textContent = "Grace Period Ended";
+    }
+
+    var timerEl = document.getElementById("snsPopupTimer");
+    if (timerEl) {
+        timerEl.classList.add("snsTimerExpired");
+        timerEl.textContent = "00:00:00:00 left";
+    }
+
+    var isAdmin = Boolean(data && data.is_admin);
+    var onAuthRoute = isAuthRoute(window.location.pathname || "");
+
+    if (!isAdmin) {
+        var closeBtn = document.getElementById("snsPopupClose");
+        if (closeBtn) closeBtn.style.display = "none";
+
+        var dismissBtn = document.getElementById("snsPopupDismiss");
+        if (dismissBtn) {
+            if (onAuthRoute) {
+                dismissBtn.textContent = "Administrator Sign In";
+            } else {
+                dismissBtn.style.display = "none";
+            }
+        }
+    }
+}
+
+function handleGraceTimerExpired(data) {
+    clearCountdownInterval();
+    flipModalToExpired(data);
+
+    fetch("/api/method/billing_app.api.get_billing_state?_=" + Date.now(), {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+            Accept: "application/json",
+            "Cache-Control": "no-cache",
+            "X-Requested-With": "XMLHttpRequest",
+        },
+    })
+        .then(function (r) {
+            return r.ok ? r.json() : null;
+        })
+        .then(function (resp) {
+            var msg = resp && resp.message;
+            if (!msg) return;
+            window.__BILLING_STATE__ = msg;
+            syncClockOffset(msg);
+            applyBillingState(msg);
+        })
+        .catch(function () {});
+}
+
+function startGraceCountdown(data) {
+    clearCountdownInterval();
+    var graceEndMs = resolveGraceEndMs(data);
+
+    function tick() {
+        var timerEl = document.getElementById("snsPopupTimer");
+        if (!timerEl) {
+            clearCountdownInterval();
+            return;
+        }
+        var remainingMs = getGraceRemainingMs(graceEndMs);
+        if (remainingMs <= 0) {
+            handleGraceTimerExpired(data);
+            return;
+        }
+        var remainingSec = Math.ceil(remainingMs / 1000);
+        timerEl.textContent = formatCountdown(remainingSec);
+    }
+
+    tick();
+    _countdownInterval = setInterval(tick, 1000);
+    window.__snsBillingCountdownInterval = _countdownInterval;
+}
+
 function showBanner(data, cycleStateKey) {
     if (!document.body) return;
     ensureStyles();
     removeBanner(false);
 
     var state = data.state || data.mode || "warning";
-    var remainingRaw = data.remaining_seconds !== undefined ? data.remaining_seconds : data.seconds_left;
-    var secondsLeft = parseInt(remainingRaw || 0, 10) || 0;
     var msg = (data.notification_text || data.message || FALLBACK_STATE.notification_text).trim();
     if (!msg) msg = FALLBACK_STATE.notification_text;
     var logoUrl = (data.logo_url || DEFAULT_LOGO_URL).trim();
     var redirectUrl = data.redirect_url || "/billing-page";
     var isExpired = isLockedState(data);
+    var isGrace = state === "grace" && !isExpired;
+    var showCountdown = Boolean(data.show_countdown) || isGrace || isExpired;
     var isAdmin = Boolean(data.is_admin);
     var isGuest = Boolean(data.is_guest);
     var onAuthRoute = isAuthRoute(window.location.pathname || "");
-    var lockModal = isExpired && !isAdmin && !isGuest && !onAuthRoute;
+    var lockModal = isExpired && !isAdmin && (!isGuest || !onAuthRoute);
+    var allowBackdropDismiss = !lockModal && !(isExpired && onAuthRoute && !isAdmin);
 
     var badgeText = "Subscription Notice";
     var badgeClass = "";
@@ -384,7 +530,7 @@ function showBanner(data, cycleStateKey) {
     } else if (state === "warning") {
         badgeText = "Expiring Soon";
         titleText = "Subscription Expiring Soon";
-    } else if (state === "grace") {
+    } else if (isGrace) {
         badgeText = "Grace Period Active";
         badgeClass = "snsGrace";
         titleText = "Grace Period Active";
@@ -406,15 +552,42 @@ function showBanner(data, cycleStateKey) {
         e.stopPropagation();
     });
 
-    var closeHtml = lockModal ? "" : '<button id="snsPopupClose" type="button" aria-label="Close">&#x2715;</button>';
-    var timerHtml = isExpired
-        ? '<span id="snsPopupTimer" style="animation:none;color:#fca5a5;">EXPIRED</span>'
-        : '<span id="snsPopupTimer">' + formatCountdown(secondsLeft) + "</span>";
-    var dismissBtnHtml = lockModal
+    var closeHtml = (lockModal || (isExpired && !isAdmin))
         ? ""
-        : '<button id="snsPopupDismiss" type="button" class="snsPopupBtn snsPopupBtnGhost">' +
-              (onAuthRoute ? "Continue to Sign In" : "Dismiss") +
-          "</button>";
+        : '<button id="snsPopupClose" type="button" aria-label="Close">&#x2715;</button>';
+
+    var cycleMetaHtml = "";
+    if (!showCountdown && data.end_date) {
+        cycleMetaHtml =
+            '<p id="snsPopupCycleMeta">Billing End Date: <strong>' +
+            escapeHtml(data.end_date) +
+            "</strong></p>";
+    }
+
+    var timerWrapHtml = "";
+    if (showCountdown) {
+        var timerLabel = isExpired ? "Grace Period Ended" : "Grace Period Ends In";
+        var timerClass = isExpired ? "snsTimerExpired" : "";
+        var initialTimerText = isExpired
+            ? "00:00:00:00 left"
+            : formatCountdown(Math.max(0, Math.ceil(getGraceRemainingMs(resolveGraceEndMs(data)) / 1000)));
+        timerWrapHtml =
+            '<div id="snsPopupTimerWrap">' +
+                '<span id="snsPopupTimerLabel">' + timerLabel + "</span>" +
+                '<span id="snsPopupTimer" class="' + timerClass + '">' + initialTimerText + "</span>" +
+            "</div>";
+    }
+
+    var dismissBtnHtml = "";
+    if (!lockModal && !(isExpired && !isAdmin && !onAuthRoute)) {
+        var dismissLabel = onAuthRoute
+            ? (isExpired ? "Administrator Sign In" : "Continue to Sign In")
+            : "Dismiss";
+        dismissBtnHtml =
+            '<button id="snsPopupDismiss" type="button" class="snsPopupBtn snsPopupBtnGhost">' +
+                dismissLabel +
+            "</button>";
+    }
 
     popup.innerHTML =
         closeHtml +
@@ -423,10 +596,8 @@ function showBanner(data, cycleStateKey) {
             '<div id="snsPopupBadge" class="' + badgeClass + '">' + badgeText + "</div>" +
             '<h2 id="snsPopupTitle">' + titleText + "</h2>" +
             '<div id="snsPopupNoticeBox"><p id="snsPopupText"></p></div>' +
-            '<div id="snsPopupTimerWrap">' +
-                '<span id="snsPopupTimerLabel">Time Remaining</span>' +
-                timerHtml +
-            "</div>" +
+            cycleMetaHtml +
+            timerWrapHtml +
             '<div id="snsPopupActions">' +
                 '<a href="' + escapeHtml(redirectUrl) + '" class="snsPopupBtn snsPopupBtnPrimary">Open Billing Notice</a>' +
                 dismissBtnHtml +
@@ -436,46 +607,33 @@ function showBanner(data, cycleStateKey) {
     backdrop.appendChild(popup);
     document.body.appendChild(backdrop);
     _renderedCycleStateKey = cycleStateKey;
+    _renderedGraceEndIso = data.grace_end_iso || null;
 
     var textEl = document.getElementById("snsPopupText");
     if (textEl) textEl.textContent = msg;
 
     attachLogoFallback(document.getElementById("snsPopupLogo"));
 
-    if (!lockModal) {
+    if (allowBackdropDismiss) {
         backdrop.addEventListener("click", function () {
             dismissBanner(cycleStateKey);
         });
-        var closeBtn = document.getElementById("snsPopupClose");
-        if (closeBtn) {
-            closeBtn.addEventListener("click", function () {
-                dismissBanner(cycleStateKey);
-            });
-        }
-        var dismissBtn = document.getElementById("snsPopupDismiss");
-        if (dismissBtn) {
-            dismissBtn.addEventListener("click", function () {
-                dismissBanner(cycleStateKey);
-            });
-        }
+    }
+    var closeBtn = document.getElementById("snsPopupClose");
+    if (closeBtn) {
+        closeBtn.addEventListener("click", function () {
+            dismissBanner(cycleStateKey);
+        });
+    }
+    var dismissBtn = document.getElementById("snsPopupDismiss");
+    if (dismissBtn) {
+        dismissBtn.addEventListener("click", function () {
+            dismissBanner(cycleStateKey);
+        });
     }
 
-    if (!isExpired && secondsLeft > 0) {
-        var targetEndMs = Date.now() + secondsLeft * 1000;
-        _countdownInterval = setInterval(function () {
-            var remaining = Math.ceil((targetEndMs - Date.now()) / 1000);
-            var timerEl = document.getElementById("snsPopupTimer");
-            if (remaining <= 0) {
-                clearInterval(_countdownInterval);
-                _countdownInterval = null;
-                if (timerEl) timerEl.textContent = "00:00:00:00 left";
-                setTimeout(function () {
-                    fetchAndShow(true);
-                }, 1200);
-                return;
-            }
-            if (timerEl) timerEl.textContent = formatCountdown(remaining);
-        }, 1000);
+    if (isGrace && showCountdown) {
+        startGraceCountdown(data);
     }
 }
 
@@ -483,6 +641,7 @@ function shouldRerenderExistingModal(msg, cycleStateKey) {
     var existingBackdrop = document.getElementById("snsBannerBackdrop");
     if (!existingBackdrop) return true;
     if (_renderedCycleStateKey !== cycleStateKey) return true;
+    if ((msg.grace_end_iso || null) !== _renderedGraceEndIso) return true;
 
     var textEl = document.getElementById("snsPopupText");
     var nextText = (msg.notification_text || msg.message || FALLBACK_STATE.notification_text).trim();
@@ -494,6 +653,7 @@ function shouldRerenderExistingModal(msg, cycleStateKey) {
 function applyBillingState(msg) {
     if (!msg) return;
     _latestState = msg;
+    syncClockOffset(msg);
 
     var cycleStateKey = getCycleStateKey(msg);
     syncCycleStorage(msg, cycleStateKey);
@@ -571,6 +731,7 @@ function fetchAndShow(forceImmediate) {
                 return;
             }
             window.__BILLING_STATE__ = data.message;
+            syncClockOffset(data.message);
             applyBillingState(data.message);
         })
         .catch(function () {
@@ -580,9 +741,22 @@ function fetchAndShow(forceImmediate) {
         });
 }
 
+function hookDeskRouter() {
+    if (window.__snsBillingRouterHooked) return;
+    if (window.frappe && window.frappe.router && typeof window.frappe.router.on === "function") {
+        window.__snsBillingRouterHooked = true;
+        window.frappe.router.on("change", function () {
+            fetchAndShow(false);
+        });
+    }
+}
+
 export function initBillingPopup() {
     if (_initialized) return;
     _initialized = true;
+
+    clearCountdownInterval();
+    clearPollInterval();
 
     var path = window.location.pathname || "";
     if (path.indexOf("/billing-page") === 0 || path.indexOf("/grace_period") === 0) {
@@ -594,10 +768,12 @@ export function initBillingPopup() {
     }
 
     hookBlockedLoginRedirect();
+    hookDeskRouter();
 
     if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", function () {
             hookBlockedLoginRedirect();
+            hookDeskRouter();
             fetchAndShow(true);
         });
     } else {
@@ -607,7 +783,9 @@ export function initBillingPopup() {
     document.addEventListener("keydown", function (e) {
         if (e.key !== "Escape") return;
         var closeBtn = document.getElementById("snsPopupClose");
-        if (closeBtn) dismissBanner(_activeCycleStateKey);
+        if (closeBtn && closeBtn.style.display !== "none") {
+            dismissBanner(_activeCycleStateKey);
+        }
     });
 
     document.addEventListener("visibilitychange", function () {
@@ -620,7 +798,10 @@ export function initBillingPopup() {
         fetchAndShow(false);
     });
 
+    window.addEventListener("beforeunload", clearCountdownInterval);
+
     _pollInterval = setInterval(function () {
         fetchAndShow(false);
     }, 30 * 1000);
+    window.__snsBillingPollInterval = _pollInterval;
 }

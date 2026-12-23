@@ -137,7 +137,7 @@
 #snsPopupNoticeBox {
     width: 100%;
     max-width: 440px;
-    margin: 0 auto 20px auto;
+    margin: 0 auto 18px auto;
     padding: 14px 18px;
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.07);
@@ -154,6 +154,12 @@
     word-break: break-word;
 }
 
+#snsPopupCycleMeta {
+    font-size: 12px;
+    color: #94a3b8;
+    margin: 0 0 18px 0;
+}
+
 #snsPopupTimerWrap {
     background: rgba(239, 68, 68, 0.12);
     border: 1px solid rgba(239, 68, 68, 0.3);
@@ -168,7 +174,7 @@
     display: block;
     font-size: 11px;
     font-weight: 700;
-    color: #94a3b8;
+    color: #cbd5e1;
     text-transform: uppercase;
     letter-spacing: 1px;
     margin-bottom: 6px;
@@ -177,11 +183,18 @@
 #snsPopupTimer {
     display: block;
     font-family: "SF Mono", "Courier New", monospace;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
     font-size: 28px;
     font-weight: 800;
     color: #f87171;
     letter-spacing: 1.5px;
     animation: snsTimerPulse 2s infinite;
+}
+
+#snsPopupTimer.snsTimerExpired {
+    animation: none;
+    color: #fca5a5;
 }
 
 #snsPopupActions {

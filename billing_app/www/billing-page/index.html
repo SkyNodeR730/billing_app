@@ -47,12 +47,16 @@
     </p>
     {% endif %}
 
-    <!-- Live countdown timer -->
-    {% if mode in ('warning', 'grace') %}
-    <div class="billing-page-timer-label">Time Remaining</div>
-    <div id="billing-timer" class="billing-page-timer">--:--:--:--</div>
-    {% elif mode == 'expired' %}
-    <div id="billing-timer" class="billing-page-timer expired-timer">EXPIRED</div>
+    <!-- Live grace period reverse countdown timer -->
+    {% if show_countdown %}
+    <div id="billing-timer-label" class="billing-page-timer-label">
+        {% if mode == 'expired' %}Grace Period Ended{% else %}Grace Period Ends In{% endif %}
+    </div>
+    {% if mode == 'expired' %}
+    <div id="billing-timer" class="billing-page-timer expired-timer">00:00:00:00 left</div>
+    {% else %}
+    <div id="billing-timer" class="billing-page-timer">--:--:--:-- left</div>
+    {% endif %}
     {% endif %}
 
     <!-- Action buttons -->
@@ -72,7 +76,12 @@
     window.__BILLING__ = {
         mode: "{{ mode }}",
         cycle_key: "{{ cycle_key or '' }}",
-        seconds_left: {{ seconds_left | int }},
+        show_countdown: {{ "true" if show_countdown else "false" }},
+        seconds_left: {{ grace_remaining_seconds | int }},
+        grace_remaining_seconds: {{ grace_remaining_seconds | int }},
+        server_now_iso: {{ server_now_iso | tojson if server_now_iso else "null" }},
+        grace_end_iso: {{ grace_end_iso | tojson if grace_end_iso else "null" }},
+        is_admin: {{ "true" if is_admin else "false" }},
         access_blocked: {{ "true" if access_blocked else "false" }}
     };
 </script>

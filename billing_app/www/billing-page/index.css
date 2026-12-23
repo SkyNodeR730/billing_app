@@ -123,18 +123,21 @@
 /* Timer label */
 .billing-page-timer-label {
     font-size: 11px;
+    font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.1em;
-    color: #64748b;
+    color: #94a3b8;
     margin-bottom: 8px;
 }
 
 /* Countdown timer */
 .billing-page-timer {
-    font-family: 'Courier New', monospace;
-    font-size: 38px;
+    font-family: 'SF Mono', 'Courier New', monospace;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+    font-size: 32px;
     font-weight: 800;
-    letter-spacing: 3px;
+    letter-spacing: 2px;
     margin-bottom: 28px;
     background: rgba(239, 68, 68, 0.12);
     border: 1px solid rgba(239,68,68,0.25);
