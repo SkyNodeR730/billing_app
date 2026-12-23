@@ -1,5 +1,13 @@
-import { formatCountdown, initBillingPopup } from "./billing_popup.js";
+import "./billing_popup.js";
 
-export { formatCountdown, initBillingPopup };
+const billingPopupApi =
+    typeof globalThis !== "undefined" && globalThis.__snsBillingPopup
+        ? globalThis.__snsBillingPopup
+        : {};
 
-initBillingPopup();
+export const formatCountdown = billingPopupApi.formatCountdown;
+export const initBillingPopup = billingPopupApi.initBillingPopup;
+
+if (typeof initBillingPopup === "function") {
+    initBillingPopup();
+}

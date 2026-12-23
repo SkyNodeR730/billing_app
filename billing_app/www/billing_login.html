@@ -741,8 +741,12 @@ html, body {
   if (switchLink) switchLink.addEventListener('click', (e) => { e.preventDefault(); switchTab('signup'); });
 
   /* ---------- Notification Banner Overlay Logic ---------- */
-  let secondsLeft = 0;
-  
+  let timerInterval = null;
+  let clockOffsetMs = 0;
+  let clockOffsetSynced = false;
+
+  function pad(n) { return n.toString().padStart(2, '0'); }
+
   function updateTimerUI(sec) {
     if (sec < 0) sec = 0;
     const d = Math.floor(sec / 86400);
@@ -750,46 +754,88 @@ html, body {
     const m = Math.floor((sec % 3600) / 60);
     const s = Math.floor(sec % 60);
 
-    const pad = n => n.toString().padStart(2, '0');
-    document.getElementById('countdown').textContent = `${pad(d)}:${pad(h)}:${pad(m)}:${pad(s)}`;
-    
-    if (sec === 0) {
-      document.getElementById('countdown').style.color = 'var(--coke-red-deep)';
+    const el = document.getElementById('countdown');
+    if (el) {
+      el.textContent = `${pad(d)}:${pad(h)}:${pad(m)}:${pad(s)} left`;
+      if (sec === 0) el.style.color = 'var(--coke-red-deep)';
     }
   }
 
-  // Fetch initial seconds from API (no-store so cycle rollovers take effect immediately)
+  function applyExpiredLoginUI(res) {
+    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+    const titleEl = document.querySelector('#tab-notification .welcome-title');
+    const descEl = document.querySelector('.banner-desc');
+    const cdTitle = document.querySelector('.cd-title');
+    const cdBox = document.querySelector('.countdown-box');
+    const btn = document.getElementById('close-banner-btn');
+
+    if (titleEl) titleEl.textContent = (res && res.popup_title) || 'Subscription Expired';
+    if (descEl) descEl.textContent = (res && (res.notification_text || res.popup_message)) || 'Subscription expired. Only Administrator can log in.';
+    if (cdBox) cdBox.style.display = 'block';
+    if (cdTitle) cdTitle.textContent = 'Grace Period Ended';
+    updateTimerUI(0);
+    if (btn) btn.textContent = 'Administrator Sign In';
+    if (closeBtn) closeBtn.style.display = 'none';
+    if (cancelBtn) cancelBtn.style.display = 'none';
+  }
+
+  // Fetch live state from API (no-store so date changes take effect immediately)
   fetch('/api/method/billing_app.api.get_billing_state?_=' + Date.now(), { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
       const res = data.message || {};
+      if (res.server_now_iso && !clockOffsetSynced) {
+        const parsedNow = Date.parse(res.server_now_iso);
+        if (!isNaN(parsedNow)) {
+          clockOffsetMs = parsedNow - Date.now();
+          clockOffsetSynced = true;
+        }
+      }
+
       if (res.show_popup) {
-         // Show notification tab by default
-         switchTab('notification');
-         const tabSwitcher = document.querySelector('.tab-switcher');
-         if (tabSwitcher) tabSwitcher.style.display = 'none';
+        switchTab('notification');
+        const tabSwitcher = document.querySelector('.tab-switcher');
+        if (tabSwitcher) tabSwitcher.style.display = 'none';
 
-         // Override text if provided from Billing App Settings
-         if (res.popup_message || res.notification_text) {
-             const descNode = document.querySelector('.banner-desc');
-             if (descNode) descNode.textContent = res.popup_message || res.notification_text;
-         }
+        const state = res.state || res.mode || 'warning';
+        const titleEl = document.querySelector('#tab-notification .welcome-title');
+        const descNode = document.querySelector('.banner-desc');
+        const cdBox = document.querySelector('.countdown-box');
+        const cdTitle = document.querySelector('.cd-title');
 
-         if (res.seconds_left !== undefined) {
-             secondsLeft = parseInt(res.seconds_left, 10);
-         } else {
-             secondsLeft = 0;
-         }
-         updateTimerUI(secondsLeft);
-         
-         const timerInterval = setInterval(() => {
-           secondsLeft--;
-           if(secondsLeft < 0) {
-             clearInterval(timerInterval);
-             secondsLeft = 0;
-           }
-           updateTimerUI(secondsLeft);
-         }, 1000);
+        if (state === 'expired' || res.is_expired || res.block_non_admin_login) {
+          applyExpiredLoginUI(res);
+          return;
+        }
+
+        if (state === 'warning' || !res.show_countdown) {
+          if (titleEl) titleEl.textContent = res.popup_title || 'Subscription Expiring Soon';
+          if (descNode) descNode.textContent = res.popup_message || res.notification_text || '';
+          if (cdBox) cdBox.style.display = 'none';
+          return;
+        }
+
+        if (titleEl) titleEl.textContent = res.popup_title || 'Grace Period Active';
+        if (descNode && (res.notification_text || res.popup_message)) {
+          descNode.textContent = res.notification_text || res.popup_message;
+        }
+        if (cdBox) cdBox.style.display = 'block';
+        if (cdTitle) cdTitle.textContent = 'Grace Period Ends In';
+
+        const graceEndMs = res.grace_end_iso && !isNaN(Date.parse(res.grace_end_iso))
+          ? Date.parse(res.grace_end_iso)
+          : Date.now() + clockOffsetMs + (parseInt(res.grace_remaining_seconds || res.seconds_left || 0, 10) * 1000);
+
+        const tick = () => {
+          const remainingMs = graceEndMs - (Date.now() + clockOffsetMs);
+          if (remainingMs <= 0) {
+            applyExpiredLoginUI(res);
+            return;
+          }
+          updateTimerUI(Math.ceil(remainingMs / 1000));
+        };
+        tick();
+        timerInterval = setInterval(tick, 1000);
       }
     })
     .catch(err => {
@@ -799,8 +845,6 @@ html, body {
   const closeBannerBtn = document.getElementById('close-banner-btn');
   if (closeBannerBtn) {
     closeBannerBtn.addEventListener('click', () => {
-      const tabSwitcher = document.querySelector('.tab-switcher');
-      if (tabSwitcher) tabSwitcher.style.display = 'flex';
       switchTab('signin');
     });
   }
@@ -842,6 +886,9 @@ html, body {
       if (response.ok && (data.message === 'Logged In' || data.home_page || data.full_name)) {
         showAlert('Login successful! Redirecting...', 'success');
         setTimeout(() => { window.location.href = data.home_page || POST_LOGIN_REDIRECT; }, 700);
+      } else if (data.billing_locked || response.status === 403) {
+        showAlert('Subscription expired. Only Administrator can log in.', 'error');
+        setTimeout(() => { window.location.replace(data.redirect_url || '/billing-page?status=expired'); }, 1000);
       } else {
         throw new Error(data.message || 'Invalid login credentials');
       }

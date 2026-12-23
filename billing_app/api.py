@@ -102,11 +102,10 @@ def _first_non_blank(mapping, *keys):
 
 
 def _current_user(login_manager=None):
-    """Return the active or logging-in user identifier."""
-    user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
-    if not user and login_manager:
-        user = getattr(login_manager, "user", None)
-    return user
+    """Return the logging-in user first (avoiding 'Guest' during post_login), else session user."""
+    if login_manager and getattr(login_manager, "user", None):
+        return login_manager.user
+    return getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
 
 
 def _is_admin_identifier(usr):
