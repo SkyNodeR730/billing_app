@@ -503,14 +503,14 @@ html, body {
     }
   }
 
-  // Fetch initial seconds from API
-  fetch('/api/method/billing_app.api.get_billing_state')
+  // Fetch initial seconds from API (no-store so cycle rollovers take effect immediately)
+  fetch('/api/method/billing_app.api.get_billing_state?_=' + Date.now(), { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
       const res = data.message || {};
 
       // If already expired, show expired state immediately
-      if (res.mode === 'expired') {
+      if (res.mode === 'expired' || res.state === 'expired' || res.is_expired) {
         showExpiredState();
         return;
       }

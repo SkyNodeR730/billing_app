@@ -1,7 +1,9 @@
+from datetime import datetime, time
 import json
+import math
 
 import frappe
-from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
+from frappe.utils import add_to_date, cint, get_datetime, getdate, now_datetime
 
 WARNING_DAYS = 3
 REDIRECT_URL = "/billing-page"
@@ -96,6 +98,90 @@ def _to_naive_dt(value):
     return dt
 
 
+def _start_of_day(value):
+    """Return 00:00:00 naive datetime for a date."""
+    return datetime.combine(getdate(value), time.min)
+
+
+def _end_of_day(value):
+    """Return 23:59:59.999999 naive datetime so the final date is inclusive."""
+    return datetime.combine(getdate(value), time.max)
+
+
+def _ceil_seconds_left(target_dt, now_dt):
+    """Return non-negative whole seconds remaining until target_dt without premature zero."""
+    diff = (target_dt - now_dt).total_seconds()
+    if diff <= 0:
+        return 0
+    return max(1, int(math.ceil(diff)))
+
+
+def compute_cycle_state(billing_start_date=None, billing_end_date=None, grace_period_days=0, now_dt=None):
+    """Compute live cycle state, inclusive grace end, remaining seconds, and cycle key."""
+    now = _to_naive_dt(now_dt) if now_dt is not None else _to_naive_dt(now_datetime())
+    grace_days = max(0, cint(grace_period_days or 0))
+    start_obj = getdate(billing_start_date) if billing_start_date else None
+    start_str = str(start_obj) if start_obj else None
+
+    if not billing_end_date:
+        is_future_start = bool(start_obj and getdate(now) < start_obj)
+        state = "active" if is_future_start else "warning"
+        return {
+            "state": state,
+            "is_expired": False,
+            "block_non_admin_login": False,
+            "show_popup": not is_future_start,
+            "remaining_seconds": 0,
+            "start_date": start_str,
+            "end_date": None,
+            "grace_end_date": None,
+            "grace_days": grace_days,
+            "cycle_key": f"{start_str or ''}:",
+            "server_time": str(now),
+        }
+
+    end_obj = getdate(billing_end_date)
+    end_eod = _end_of_day(end_obj)
+    grace_end_obj = getdate(add_to_date(end_obj, days=grace_days))
+    grace_end_eod = _end_of_day(grace_end_obj)
+    warning_start_dt = _start_of_day(getdate(add_to_date(end_obj, days=-WARNING_DAYS)))
+
+    end_str = str(end_obj)
+    grace_end_str = str(grace_end_obj)
+    cycle_key = f"{start_str or ''}:{end_str}"
+
+    if now > grace_end_eod:
+        state = "expired"
+        remaining_seconds = 0
+        show_popup = True
+    elif now > end_eod:
+        state = "grace"
+        remaining_seconds = _ceil_seconds_left(grace_end_eod, now)
+        show_popup = True
+    elif now >= warning_start_dt:
+        state = "warning"
+        remaining_seconds = _ceil_seconds_left(end_eod, now)
+        show_popup = True
+    else:
+        state = "active"
+        remaining_seconds = _ceil_seconds_left(end_eod, now)
+        show_popup = False
+
+    return {
+        "state": state,
+        "is_expired": state == "expired",
+        "block_non_admin_login": state == "expired",
+        "show_popup": show_popup,
+        "remaining_seconds": remaining_seconds,
+        "start_date": start_str,
+        "end_date": end_str,
+        "grace_end_date": grace_end_str,
+        "grace_days": grace_days,
+        "cycle_key": cycle_key,
+        "server_time": str(now),
+    }
+
+
 def _current_user(login_manager=None):
     """Return the active or logging-in user identifier."""
     user = getattr(login_manager, "user", None) if login_manager else None
@@ -109,7 +195,7 @@ def _is_admin_identifier(usr):
     if not usr:
         return False
     cleaned = str(usr).strip()
-    if cleaned == "Administrator":
+    if cleaned == "Administrator" or cleaned.lower() == "administrator":
         return True
     try:
         admin_email = frappe.db.get_value("User", "Administrator", "email")
@@ -163,7 +249,7 @@ def has_billing_settings_permission(doc=None, ptype="read", user=None):
 
 
 def get_billing_settings_status(include_disabled=False):
-    """Compute billing state, lockdown status, and remaining seconds safely."""
+    """Re-evaluate billing state, manual overrides, and cycle dates dynamically from DB."""
     try:
         if not _is_system_ready():
             return None
@@ -174,49 +260,69 @@ def get_billing_settings_status(include_disabled=False):
                 ("Billing App Settings",),
             )
         )
-        if not has_singles_row and not include_disabled:
+        if not has_singles_row:
+            if not include_disabled:
+                return None
             return {
                 "is_enabled": True,
-                "state": "warning",
+                "state": "active",
+                "is_expired": False,
+                "block_non_admin_login": False,
                 "lockdown_active": False,
+                "force_lock": False,
                 "remaining_seconds": 0,
+                "start_date": None,
                 "end_date": None,
                 "grace_end_date": None,
+                "grace_days": 0,
+                "cycle_key": "unconfigured",
                 "notification_text": DEFAULT_MESSAGE,
                 "logo_url": DEFAULT_LOGO_URL,
                 "banner_image": None,
                 "show_popup_to_admin": True,
-                "show_popup": True,
+                "show_popup": False,
+                "server_time": str(_to_naive_dt(now_datetime())),
             }
 
+        frappe.clear_document_cache("Billing App Settings", "Billing App Settings")
         doc = frappe.get_single("Billing App Settings")
+
+        cycle = compute_cycle_state(
+            doc.get("billing_start_date"),
+            doc.get("billing_end_date"),
+            doc.get("grace_period_days"),
+        )
         notification_text = _resolve_notification_text(doc, DEFAULT_MESSAGE)
         logo_url = _resolve_logo_url(doc)
         banner_image = (doc.get("banner_image") or "").strip() or None
         raw_show_admin = doc.get("show_popup_to_admin")
-        show_popup_to_admin = True if raw_show_admin is None else bool(int(raw_show_admin))
-        lockdown_mode = bool(int(doc.get("lockdown_mode") or doc.get("block_non_admin_login") or 0))
-        is_enabled = bool(doc.is_enabled)
+        show_popup_to_admin = True if raw_show_admin is None else bool(cint(raw_show_admin))
 
-        if lockdown_mode:
-            end_str = str(getdate(doc.billing_end_date)) if doc.billing_end_date else None
-            grace_days = max(0, int(doc.grace_period_days or 0))
-            grace_str = None
-            if doc.billing_end_date:
-                end_dt = _to_naive_dt(getdate(doc.billing_end_date))
-                grace_str = str(getdate(_to_naive_dt(add_to_date(end_dt, days=grace_days))))
+        force_lock = bool(cint(doc.get("force_lock") or 0))
+        lockdown_mode = bool(cint(doc.get("lockdown_mode") or doc.get("block_non_admin_login") or 0))
+        manual_lock = force_lock or lockdown_mode
+        is_enabled = bool(cint(doc.get("is_enabled")) if doc.get("is_enabled") is not None else True)
+
+        if force_lock or (is_enabled and lockdown_mode):
             return {
                 "is_enabled": True,
                 "state": "expired",
+                "is_expired": True,
+                "block_non_admin_login": True,
                 "lockdown_active": True,
+                "force_lock": force_lock,
                 "remaining_seconds": 0,
-                "end_date": end_str,
-                "grace_end_date": grace_str,
+                "start_date": cycle["start_date"],
+                "end_date": cycle["end_date"],
+                "grace_end_date": cycle["grace_end_date"],
+                "grace_days": cycle["grace_days"],
+                "cycle_key": cycle["cycle_key"],
                 "notification_text": _resolve_notification_text(doc, LOCKED_MESSAGE),
                 "logo_url": logo_url,
                 "banner_image": banner_image,
                 "show_popup_to_admin": show_popup_to_admin,
                 "show_popup": True,
+                "server_time": cycle["server_time"],
             }
 
         if not is_enabled:
@@ -225,86 +331,76 @@ def get_billing_settings_status(include_disabled=False):
             return {
                 "is_enabled": False,
                 "state": "active",
+                "is_expired": False,
+                "block_non_admin_login": False,
                 "lockdown_active": False,
+                "force_lock": False,
                 "remaining_seconds": 0,
-                "end_date": str(getdate(doc.billing_end_date)) if doc.billing_end_date else None,
-                "grace_end_date": None,
+                "start_date": cycle["start_date"],
+                "end_date": cycle["end_date"],
+                "grace_end_date": cycle["grace_end_date"],
+                "grace_days": cycle["grace_days"],
+                "cycle_key": cycle["cycle_key"],
                 "notification_text": notification_text,
                 "logo_url": logo_url,
                 "banner_image": banner_image,
                 "show_popup_to_admin": show_popup_to_admin,
                 "show_popup": False,
+                "server_time": cycle["server_time"],
             }
-
-        if not doc.billing_end_date:
-            return {
-                "is_enabled": True,
-                "state": "warning",
-                "lockdown_active": False,
-                "remaining_seconds": 0,
-                "end_date": None,
-                "grace_end_date": None,
-                "notification_text": notification_text,
-                "logo_url": logo_url,
-                "banner_image": banner_image,
-                "show_popup_to_admin": show_popup_to_admin,
-                "show_popup": True,
-            }
-
-        now = _to_naive_dt(now_datetime())
-        end_date_obj = getdate(doc.billing_end_date)
-        end_dt = _to_naive_dt(end_date_obj)
-        grace_days = max(0, int(doc.grace_period_days or 0))
-        grace_end_dt = _to_naive_dt(add_to_date(end_dt, days=grace_days))
-
-        seconds_to_end = (end_dt - now).total_seconds()
-        seconds_to_grace_end = (grace_end_dt - now).total_seconds()
-
-        if seconds_to_end > WARNING_DAYS * 86400:
-            state = "active"
-            remaining_seconds = seconds_to_end
-        elif seconds_to_end > 0:
-            state = "warning"
-            remaining_seconds = seconds_to_end
-        elif seconds_to_grace_end > 0:
-            state = "grace"
-            remaining_seconds = seconds_to_grace_end
-        else:
-            state = "expired"
-            remaining_seconds = 0
 
         return {
             "is_enabled": True,
-            "state": state,
-            "lockdown_active": state == "expired",
-            "remaining_seconds": int(max(0, remaining_seconds)),
-            "end_date": str(end_date_obj),
-            "grace_end_date": str(getdate(grace_end_dt)),
-            "notification_text": notification_text,
+            "state": cycle["state"],
+            "is_expired": cycle["is_expired"],
+            "block_non_admin_login": cycle["block_non_admin_login"],
+            "lockdown_active": cycle["is_expired"],
+            "force_lock": force_lock,
+            "remaining_seconds": cycle["remaining_seconds"],
+            "start_date": cycle["start_date"],
+            "end_date": cycle["end_date"],
+            "grace_end_date": cycle["grace_end_date"],
+            "grace_days": cycle["grace_days"],
+            "cycle_key": cycle["cycle_key"],
+            "notification_text": _resolve_notification_text(
+                doc, LOCKED_MESSAGE if cycle["is_expired"] else DEFAULT_MESSAGE
+            ),
             "logo_url": logo_url,
             "banner_image": banner_image,
             "show_popup_to_admin": show_popup_to_admin,
-            "show_popup": True,
+            "show_popup": cycle["show_popup"],
+            "server_time": cycle["server_time"],
         }
     except Exception:
         _safe_log_error("Billing App Status Error")
         return None
 
 
+def _is_locked_out():
+    """Always evaluate live server state from get_billing_state() without trusting caches."""
+    if not _is_system_ready():
+        return False
+    live_state = get_billing_state()
+    if not live_state or not live_state.get("is_enabled"):
+        return False
+    return bool(
+        live_state.get("state") == "expired"
+        or live_state.get("is_expired")
+        or live_state.get("block_non_admin_login")
+        or live_state.get("lockdown_active")
+    )
+
+
 def validate_auth_attempt(login_manager=None):
-    """Block all non-Administrator logins when expired or lockdown_mode is active."""
+    """Block all non-Administrator logins when expired or force_lock is active."""
     try:
         if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
             return
-        if not _is_system_ready():
-            return
-
         user = _current_user(login_manager)
         if not user or _is_admin_identifier(user):
             return
 
-        status = get_billing_settings_status()
-        if status and (status["state"] == "expired" or status.get("lockdown_active")):
+        if _is_locked_out():
             _clear_partial_session(user=user)
             if login_manager and hasattr(login_manager, "logout"):
                 try:
@@ -341,25 +437,22 @@ def enforce_subscription_redirect():
         # Pre-auth intercept on /api/method/login POST before LoginManager runs
         if method == "POST" and (path == "/api/method/login" or cmd == "login"):
             usr = _extract_login_usr()
-            if usr and not _is_admin_identifier(usr):
-                status = get_billing_settings_status()
-                if status and (status["state"] == "expired" or status.get("lockdown_active")):
-                    _clear_partial_session(user=usr)
-                    frappe.local.response["http_status_code"] = 403
-                    frappe.local.response["billing_locked"] = True
-                    frappe.local.response["redirect_url"] = REDIRECT_URL
-                    frappe.throw(LOCKED_MESSAGE, exc=frappe.PermissionError)
+            if usr and not _is_admin_identifier(usr) and _is_locked_out():
+                _clear_partial_session(user=usr)
+                frappe.local.response["http_status_code"] = 403
+                frappe.local.response["billing_locked"] = True
+                frappe.local.response["redirect_url"] = REDIRECT_URL
+                frappe.throw(LOCKED_MESSAGE, exc=frappe.PermissionError)
             return
 
         user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
-        if not user or user in ("Administrator", "Guest"):
+        if not user or user == "Guest" or _is_admin_identifier(user):
             return
 
         if _is_exempt_path(path):
             return
 
-        status = get_billing_settings_status()
-        if not status or not (status["state"] == "expired" or status.get("lockdown_active")):
+        if not _is_locked_out():
             return
 
         if _is_api_request(path):
@@ -380,29 +473,36 @@ def enforce_subscription_redirect():
 
 @frappe.whitelist(allow_guest=True)
 def get_billing_state():
-    """Fail-safe guest endpoint returning subscription state and countdown for popup/login."""
+    """Return live server-evaluated billing cycle state, expiry status, and cycle_key."""
     user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
-    is_admin = user == "Administrator"
+    is_admin = _is_admin_identifier(user)
     is_guest = not user or user == "Guest"
 
     failsafe_payload = {
         "is_enabled": True,
-        "show_popup": True,
-        "state": "warning",
-        "mode": "warning",
+        "show_popup": False,
+        "state": "active",
+        "mode": "active",
+        "is_expired": False,
+        "block_non_admin_login": False,
         "lockdown_active": False,
+        "force_lock": False,
         "is_admin": is_admin,
         "is_guest": is_guest,
         "remaining_seconds": 0,
         "seconds_left": 0,
+        "start_date": None,
         "end_date": None,
         "grace_end_date": None,
+        "grace_days": 0,
+        "cycle_key": "failsafe",
         "message": DEFAULT_MESSAGE,
         "notification_text": DEFAULT_MESSAGE,
         "logo_url": DEFAULT_LOGO_URL,
         "banner_image": None,
         "redirect_url": REDIRECT_URL,
         "show_popup_to_admin": True,
+        "server_time": None,
     }
 
     try:
@@ -411,18 +511,9 @@ def get_billing_state():
         if not getattr(frappe, "db", None) or not frappe.db.table_exists("tabSingles"):
             return failsafe_payload
 
-        status = get_billing_settings_status()
+        status = get_billing_settings_status(include_disabled=True)
         if not status:
-            # Explicit disable (is_enabled == 0 with lockdown_mode == 0)
-            return {
-                **failsafe_payload,
-                "is_enabled": False,
-                "show_popup": False,
-                "state": "active",
-                "mode": "active",
-                "message": "",
-                "notification_text": "",
-            }
+            return failsafe_payload
 
         state = status["state"]
         remaining_seconds = status["remaining_seconds"]
@@ -431,19 +522,26 @@ def get_billing_state():
             "show_popup": status["show_popup"],
             "state": state,
             "mode": state,
+            "is_expired": status["is_expired"],
+            "block_non_admin_login": status["block_non_admin_login"],
             "lockdown_active": status["lockdown_active"],
+            "force_lock": status["force_lock"],
             "is_admin": is_admin,
             "is_guest": is_guest,
             "remaining_seconds": remaining_seconds,
             "seconds_left": remaining_seconds,
+            "start_date": status["start_date"],
             "end_date": status["end_date"],
             "grace_end_date": status["grace_end_date"],
+            "grace_days": status["grace_days"],
+            "cycle_key": status["cycle_key"],
             "message": status["notification_text"],
             "notification_text": status["notification_text"],
             "logo_url": status["logo_url"],
             "banner_image": status["banner_image"],
             "redirect_url": REDIRECT_URL,
             "show_popup_to_admin": status["show_popup_to_admin"],
+            "server_time": status["server_time"],
         }
     except Exception:
         _safe_log_error("Billing App API Error")
@@ -451,7 +549,7 @@ def get_billing_state():
 
 
 def inject_billing_website_context(context):
-    """Inject fail-safe billing state into website and /login Jinja context."""
+    """Inject fail-safe live billing state into website and /login Jinja context."""
     try:
         if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
             return

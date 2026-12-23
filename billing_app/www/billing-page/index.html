@@ -71,6 +71,7 @@
 <script>
     window.__BILLING__ = {
         mode: "{{ mode }}",
+        cycle_key: "{{ cycle_key or '' }}",
         seconds_left: {{ seconds_left | int }},
         access_blocked: {{ "true" if access_blocked else "false" }}
     };

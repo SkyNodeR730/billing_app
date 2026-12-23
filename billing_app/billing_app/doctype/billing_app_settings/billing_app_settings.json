@@ -5,11 +5,16 @@
  "engine": "InnoDB",
  "field_order": [
   "is_enabled",
+  "force_lock",
   "lockdown_mode",
   "billing_dates_section",
   "billing_start_date",
   "billing_end_date",
   "grace_period_days",
+  "cycle_state_section",
+  "current_state",
+  "last_notified_cycle",
+  "dismissed_for_cycle",
   "modal_content_section",
   "logo",
   "notification_text",
@@ -26,7 +31,14 @@
   },
   {
    "default": "0",
-   "description": "Force-block all non-Administrator logins immediately (also activates automatically when the grace period expires).",
+   "description": "Explicit manual lock toggle for testing. Keeps non-Administrator users blocked even when billing dates are in the future until unchecked.",
+   "fieldname": "force_lock",
+   "fieldtype": "Check",
+   "label": "Force Lock (Manual Override)"
+  },
+  {
+   "default": "0",
+   "description": "Cycle lockdown override (automatically cleared when billing dates roll forward into an active/warning/grace cycle unless toggled in the same save).",
    "fieldname": "lockdown_mode",
    "fieldtype": "Check",
    "label": "Lockdown Mode (Block Non-Admin Logins)"
@@ -53,6 +65,31 @@
    "fieldname": "grace_period_days",
    "fieldtype": "Int",
    "label": "Grace Period (Days)"
+  },
+  {
+   "fieldname": "cycle_state_section",
+   "fieldtype": "Section Break",
+   "label": "Cycle State & Tracking"
+  },
+  {
+   "fieldname": "current_state",
+   "fieldtype": "Data",
+   "label": "Current Billing State",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_notified_cycle",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Last Notified Cycle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dismissed_for_cycle",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Dismissed For Cycle",
+   "read_only": 1
   },
   {
    "fieldname": "modal_content_section",
@@ -93,7 +130,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 03:15:00.000000",
+ "modified": "2026-12-24 03:25:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",

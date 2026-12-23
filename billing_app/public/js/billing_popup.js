@@ -1,20 +1,29 @@
-// billing_popup.js — Always-Visible Billing Notification & Lockout Modal
+// billing_popup.js — Cycle-Aware Billing Notification & Auto-Expiry Lockout Modal
 // Bundled via billing_popup.bundle.js and loaded on Website, /login, and Desk routes.
 
 var _initialized = false;
-var _dismissedThisLoad = false;
 var _countdownInterval = null;
 var _pollInterval = null;
 var _latestState = null;
+var _activeCycleStateKey = null;
+var _renderedCycleStateKey = null;
+var _hasAppliedBootState = false;
+var _lastPollAtMs = 0;
 
 var DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png";
+var STORAGE_ACTIVE_KEY = "sns_billing_active_cycle_state";
+var STORAGE_COUNTDOWN_KEY = "sns_billing_countdown_state";
+var STORAGE_DISMISSED_PREFIX = "sns_billing_dismissed::";
 
 var FALLBACK_STATE = {
-    is_enabled: true,
-    show_popup: true,
-    state: "warning",
-    mode: "warning",
+    is_enabled: false,
+    show_popup: false,
+    state: "active",
+    mode: "active",
+    is_expired: false,
+    block_non_admin_login: false,
     lockdown_active: false,
+    cycle_key: "failsafe",
     is_admin: false,
     is_guest: true,
     remaining_seconds: 0,
@@ -44,6 +53,124 @@ function escapeHtml(str) {
     return d.innerHTML;
 }
 
+function readStore(store, key) {
+    if (!store) return null;
+    try {
+        return store.getItem(key);
+    } catch (_e) {
+        return null;
+    }
+}
+
+function writeStore(store, key, value) {
+    if (!store) return;
+    try {
+        store.setItem(key, value);
+    } catch (_e) {}
+}
+
+function removeStore(store, key) {
+    if (!store) return;
+    try {
+        store.removeItem(key);
+    } catch (_e) {}
+}
+
+function getCycleStateKey(msg) {
+    var cycleKey = (msg && msg.cycle_key) ? String(msg.cycle_key) : "";
+    if (!cycleKey && msg) {
+        cycleKey = String(msg.start_date || "") + ":" + String(msg.end_date || "");
+    }
+    var state = (msg && (msg.state || msg.mode)) ? String(msg.state || msg.mode) : "active";
+    return (cycleKey || "none") + "::" + state;
+}
+
+function isLockedState(msg) {
+    if (!msg) return false;
+    var state = msg.state || msg.mode || "";
+    return (
+        state === "expired" ||
+        Boolean(msg.is_expired) ||
+        Boolean(msg.block_non_admin_login) ||
+        Boolean(msg.lockdown_active)
+    );
+}
+
+function purgeStaleCycleStorage(currentKey) {
+    var stores = [];
+    try {
+        if (window.sessionStorage) stores.push(window.sessionStorage);
+    } catch (_e) {}
+    try {
+        if (window.localStorage) stores.push(window.localStorage);
+    } catch (_e) {}
+
+    stores.forEach(function (store) {
+        try {
+            var keysToDelete = [];
+            for (var i = 0; i < store.length; i++) {
+                var k = store.key(i);
+                if (!k) continue;
+                if (
+                    k === STORAGE_COUNTDOWN_KEY ||
+                    k.indexOf(STORAGE_COUNTDOWN_KEY + "::") === 0 ||
+                    (k.indexOf(STORAGE_DISMISSED_PREFIX) === 0 && k !== STORAGE_DISMISSED_PREFIX + currentKey)
+                ) {
+                    keysToDelete.push(k);
+                }
+            }
+            keysToDelete.forEach(function (k) {
+                store.removeItem(k);
+            });
+        } catch (_e) {}
+    });
+}
+
+function syncCycleStorage(msg, newKey) {
+    var prevKey =
+        _activeCycleStateKey ||
+        readStore(window.sessionStorage, STORAGE_ACTIVE_KEY) ||
+        readStore(window.localStorage, STORAGE_ACTIVE_KEY);
+
+    if (prevKey && prevKey !== newKey) {
+        purgeStaleCycleStorage(newKey);
+        removeBanner(false);
+    }
+
+    _activeCycleStateKey = newKey;
+    writeStore(window.sessionStorage, STORAGE_ACTIVE_KEY, newKey);
+    writeStore(window.localStorage, STORAGE_ACTIVE_KEY, newKey);
+
+    var secondsLeft = parseInt(
+        msg.remaining_seconds !== undefined ? msg.remaining_seconds : msg.seconds_left,
+        10
+    ) || 0;
+
+    if (msg.show_popup && !isLockedState(msg) && secondsLeft > 0) {
+        var countdownPayload = JSON.stringify({
+            cycle_state_key: newKey,
+            expires_at_ms: Date.now() + secondsLeft * 1000,
+        });
+        writeStore(window.sessionStorage, STORAGE_COUNTDOWN_KEY + "::" + newKey, countdownPayload);
+    } else {
+        removeStore(window.sessionStorage, STORAGE_COUNTDOWN_KEY + "::" + newKey);
+    }
+}
+
+function isDismissedForKey(cycleStateKey) {
+    if (!cycleStateKey) return false;
+    var k = STORAGE_DISMISSED_PREFIX + cycleStateKey;
+    return (
+        readStore(window.sessionStorage, k) === "1" ||
+        readStore(window.localStorage, k) === "1"
+    );
+}
+
+function markDismissedForKey(cycleStateKey) {
+    if (!cycleStateKey) return;
+    writeStore(window.sessionStorage, STORAGE_DISMISSED_PREFIX + cycleStateKey, "1");
+}
+
 function isAuthRoute(pathname) {
     return (
         pathname === "/login" ||
@@ -63,7 +190,6 @@ function isBlockedLoginPayload(bodyText) {
 }
 
 function handleBlockedLoginRedirect(redirectUrl) {
-    _dismissedThisLoad = false;
     var target = redirectUrl || "/billing-page?status=expired";
     if (target.indexOf("status=") === -1) {
         target += (target.indexOf("?") === -1 ? "?" : "&") + "status=expired";
@@ -211,6 +337,7 @@ function removeBanner(withAnimation) {
         clearInterval(_countdownInterval);
         _countdownInterval = null;
     }
+    _renderedCycleStateKey = null;
     var bd = document.getElementById("snsBannerBackdrop");
     if (!bd) return;
     if (withAnimation) {
@@ -223,12 +350,12 @@ function removeBanner(withAnimation) {
     }
 }
 
-function dismissBanner() {
-    _dismissedThisLoad = true;
+function dismissBanner(cycleStateKey) {
+    markDismissedForKey(cycleStateKey || _activeCycleStateKey);
     removeBanner(true);
 }
 
-function showBanner(data) {
+function showBanner(data, cycleStateKey) {
     if (!document.body) return;
     ensureStyles();
     removeBanner(false);
@@ -240,7 +367,7 @@ function showBanner(data) {
     if (!msg) msg = FALLBACK_STATE.notification_text;
     var logoUrl = (data.logo_url || DEFAULT_LOGO_URL).trim();
     var redirectUrl = data.redirect_url || "/billing-page";
-    var isExpired = state === "expired" || Boolean(data.lockdown_active);
+    var isExpired = isLockedState(data);
     var isAdmin = Boolean(data.is_admin);
     var isGuest = Boolean(data.is_guest);
     var onAuthRoute = isAuthRoute(window.location.pathname || "");
@@ -274,6 +401,7 @@ function showBanner(data) {
     popup.id = "snsBillingPopup";
     popup.setAttribute("role", "dialog");
     popup.setAttribute("aria-modal", "true");
+    popup.dataset.cycleStateKey = cycleStateKey;
     popup.addEventListener("click", function (e) {
         e.stopPropagation();
     });
@@ -307,6 +435,7 @@ function showBanner(data) {
 
     backdrop.appendChild(popup);
     document.body.appendChild(backdrop);
+    _renderedCycleStateKey = cycleStateKey;
 
     var textEl = document.getElementById("snsPopupText");
     if (textEl) textEl.textContent = msg;
@@ -314,25 +443,35 @@ function showBanner(data) {
     attachLogoFallback(document.getElementById("snsPopupLogo"));
 
     if (!lockModal) {
-        backdrop.addEventListener("click", dismissBanner);
+        backdrop.addEventListener("click", function () {
+            dismissBanner(cycleStateKey);
+        });
         var closeBtn = document.getElementById("snsPopupClose");
-        if (closeBtn) closeBtn.addEventListener("click", dismissBanner);
+        if (closeBtn) {
+            closeBtn.addEventListener("click", function () {
+                dismissBanner(cycleStateKey);
+            });
+        }
         var dismissBtn = document.getElementById("snsPopupDismiss");
-        if (dismissBtn) dismissBtn.addEventListener("click", dismissBanner);
+        if (dismissBtn) {
+            dismissBtn.addEventListener("click", function () {
+                dismissBanner(cycleStateKey);
+            });
+        }
     }
 
     if (!isExpired && secondsLeft > 0) {
-        var startMs = Date.now();
+        var targetEndMs = Date.now() + secondsLeft * 1000;
         _countdownInterval = setInterval(function () {
-            var remaining = secondsLeft - Math.floor((Date.now() - startMs) / 1000);
+            var remaining = Math.ceil((targetEndMs - Date.now()) / 1000);
             var timerEl = document.getElementById("snsPopupTimer");
             if (remaining <= 0) {
                 clearInterval(_countdownInterval);
                 _countdownInterval = null;
                 if (timerEl) timerEl.textContent = "00:00:00:00 left";
                 setTimeout(function () {
-                    window.location.reload();
-                }, 1500);
+                    fetchAndShow(true);
+                }, 1200);
                 return;
             }
             if (timerEl) timerEl.textContent = formatCountdown(remaining);
@@ -340,49 +479,83 @@ function showBanner(data) {
     }
 }
 
+function shouldRerenderExistingModal(msg, cycleStateKey) {
+    var existingBackdrop = document.getElementById("snsBannerBackdrop");
+    if (!existingBackdrop) return true;
+    if (_renderedCycleStateKey !== cycleStateKey) return true;
+
+    var textEl = document.getElementById("snsPopupText");
+    var nextText = (msg.notification_text || msg.message || FALLBACK_STATE.notification_text).trim();
+    if (textEl && textEl.textContent.trim() !== nextText) return true;
+
+    return false;
+}
+
 function applyBillingState(msg) {
     if (!msg) return;
     _latestState = msg;
 
+    var cycleStateKey = getCycleStateKey(msg);
+    syncCycleStorage(msg, cycleStateKey);
+
     var pathname = window.location.pathname || "";
     var onAuthRoute = isAuthRoute(pathname);
-    var state = msg.state || msg.mode || "warning";
-    var isLocked = state === "expired" || Boolean(msg.lockdown_active);
+    var isLocked = isLockedState(msg);
+
+    if (!msg.is_enabled && !isLocked) {
+        removeBanner(false);
+        return;
+    }
 
     if (msg.is_admin && !msg.show_popup_to_admin) {
+        removeBanner(false);
         return;
     }
 
     if (isLocked && !msg.is_admin && !msg.is_guest && !onAuthRoute) {
-        showBanner(msg);
+        showBanner(msg, cycleStateKey);
         window.location.replace(msg.redirect_url || "/billing-page");
         return;
     }
 
-    if (_dismissedThisLoad) {
+    if (!msg.show_popup) {
+        removeBanner(false);
         return;
     }
 
-    if (msg.show_popup || onAuthRoute) {
-        showBanner(msg);
-    } else {
+    if (!isLocked && isDismissedForKey(cycleStateKey)) {
         removeBanner(false);
+        return;
+    }
+
+    if (isLocked && onAuthRoute && isDismissedForKey(cycleStateKey)) {
+        return;
+    }
+
+    if (shouldRerenderExistingModal(msg, cycleStateKey)) {
+        showBanner(msg, cycleStateKey);
     }
 }
 
-function fetchAndShow() {
-    if (_dismissedThisLoad) return;
-    if (document.getElementById("snsBannerBackdrop")) return;
+function fetchAndShow(forceImmediate) {
+    var nowMs = Date.now();
+    if (!forceImmediate && nowMs - _lastPollAtMs < 3000) {
+        return;
+    }
+    _lastPollAtMs = nowMs;
 
-    if (window.__BILLING_STATE__) {
+    if (!_hasAppliedBootState && window.__BILLING_STATE__) {
+        _hasAppliedBootState = true;
         applyBillingState(window.__BILLING_STATE__);
     }
 
-    fetch("/api/method/billing_app.api.get_billing_state", {
+    fetch("/api/method/billing_app.api.get_billing_state?_=" + Date.now(), {
         method: "GET",
         credentials: "same-origin",
+        cache: "no-store",
         headers: {
             Accept: "application/json",
+            "Cache-Control": "no-cache",
             "X-Requested-With": "XMLHttpRequest",
         },
     })
@@ -392,15 +565,16 @@ function fetchAndShow() {
         })
         .then(function (data) {
             if (!data || !data.message) {
-                if (!document.getElementById("snsBannerBackdrop")) {
+                if (!_latestState) {
                     applyBillingState(window.__BILLING_STATE__ || FALLBACK_STATE);
                 }
                 return;
             }
+            window.__BILLING_STATE__ = data.message;
             applyBillingState(data.message);
         })
         .catch(function () {
-            if (!document.getElementById("snsBannerBackdrop")) {
+            if (!_latestState && !document.getElementById("snsBannerBackdrop")) {
                 applyBillingState(window.__BILLING_STATE__ || FALLBACK_STATE);
             }
         });
@@ -416,7 +590,7 @@ export function initBillingPopup() {
     }
 
     if (window.location.search && window.location.search.indexOf("billing_expired=1") !== -1) {
-        _dismissedThisLoad = false;
+        purgeStaleCycleStorage("force_refresh");
     }
 
     hookBlockedLoginRedirect();
@@ -424,21 +598,29 @@ export function initBillingPopup() {
     if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", function () {
             hookBlockedLoginRedirect();
-            fetchAndShow();
+            fetchAndShow(true);
         });
     } else {
-        fetchAndShow();
+        fetchAndShow(true);
     }
 
     document.addEventListener("keydown", function (e) {
         if (e.key !== "Escape") return;
         var closeBtn = document.getElementById("snsPopupClose");
-        if (closeBtn) dismissBanner();
+        if (closeBtn) dismissBanner(_activeCycleStateKey);
+    });
+
+    document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) {
+            fetchAndShow(false);
+        }
+    });
+
+    window.addEventListener("focus", function () {
+        fetchAndShow(false);
     });
 
     _pollInterval = setInterval(function () {
-        if (!_dismissedThisLoad && !document.getElementById("snsBannerBackdrop")) {
-            fetchAndShow();
-        }
-    }, 90 * 1000);
+        fetchAndShow(false);
+    }, 30 * 1000);
 }
