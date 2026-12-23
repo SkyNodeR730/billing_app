@@ -1,16 +1,24 @@
-from datetime import date, datetime, time, timedelta
 import json
 
 import frappe
-from frappe.utils import cint, get_datetime, getdate, now_datetime
 
-WARNING_DAYS = 2
-REDIRECT_URL = "/billing-page"
-DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png"
-DEFAULT_WARNING_TITLE = "Subscription Expiring Soon"
-DEFAULT_WARNING_MESSAGE = "Subscription notice: please review your billing status."
-DEFAULT_MESSAGE = "Subscription notice: please review your billing status."
-LOCKED_MESSAGE = "Subscription expired. Only Administrator can log in."
+from billing_app.utils import (
+    DEFAULT_LOGO_URL,
+    DEFAULT_MESSAGE,
+    DEFAULT_WARNING_MESSAGE,
+    DEFAULT_WARNING_TITLE,
+    LOCKED_MESSAGE,
+    REDIRECT_URL,
+    WARNING_DAYS,
+    _end_of_day,
+    _parse_date,
+    _start_of_day,
+    _to_naive_dt,
+    _to_site_iso,
+    _truncate_ms,
+    compute_cycle_state,
+    parse_date,
+)
 
 # Whitelisted exact paths and prefixes that must never trigger active-session redirects
 BYPASS_EXACT = frozenset({
@@ -86,77 +94,6 @@ def _is_api_request(path):
     return False
 
 
-def _parse_date(value):
-    """Normalize date, datetime, or ISO string into datetime.date; return None when blank."""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    cleaned = str(value).strip()
-    if not cleaned:
-        return None
-    if len(cleaned) <= 10:
-        return getdate(cleaned)
-    normalized = f"{cleaned[:-1]}+00:00" if cleaned.endswith("Z") else cleaned
-    dt = get_datetime(normalized)
-    return dt.date() if dt else None
-
-
-def _to_naive_dt(value):
-    """Normalize datetime/date/string into a naive datetime in the site timezone."""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        dt = value
-    elif isinstance(value, date):
-        dt = datetime.combine(value, time.min)
-    else:
-        cleaned = str(value).strip()
-        if not cleaned:
-            return None
-        if len(cleaned) <= 10:
-            dt = datetime.combine(getdate(cleaned), time.min)
-        else:
-            normalized = f"{cleaned[:-1]}+00:00" if cleaned.endswith("Z") else cleaned
-            dt = get_datetime(normalized)
-    if getattr(dt, "tzinfo", None) is not None:
-        dt = dt.replace(tzinfo=None)
-    return dt
-
-
-def _truncate_ms(dt):
-    """Align datetime to whole milliseconds for consistent server/JS ISO comparisons."""
-    return dt.replace(microsecond=(dt.microsecond // 1000) * 1000)
-
-
-def _start_of_day(day_obj):
-    """Return 00:00:00.000 naive datetime for day_obj."""
-    return datetime.combine(day_obj, time.min)
-
-
-def _end_of_day(day_obj):
-    """Return 23:59:59.999 naive datetime for day_obj so the final day is inclusive."""
-    return datetime.combine(day_obj, time(23, 59, 59, 999000))
-
-
-def _to_site_iso(dt_value):
-    """Format naive site-timezone datetime as ISO-8601 with site timezone offset."""
-    if dt_value is None:
-        return None
-    dt = _truncate_ms(_to_naive_dt(dt_value))
-    try:
-        tz_name = frappe.utils.get_system_timezone() if hasattr(frappe.utils, "get_system_timezone") else None
-        if tz_name:
-            from zoneinfo import ZoneInfo
-
-            return dt.replace(tzinfo=ZoneInfo(tz_name)).isoformat(timespec="milliseconds")
-    except Exception:
-        pass
-    return dt.isoformat(timespec="milliseconds")
-
-
 def _first_non_blank(mapping, *keys):
     """Return the first non-None, non-blank value among keys in mapping."""
     for key in keys:
@@ -164,108 +101,6 @@ def _first_non_blank(mapping, *keys):
         if val is not None and str(val).strip() != "":
             return val
     return None
-
-
-def compute_cycle_state(start_date=None, end_date=None, grace_days=0, now_dt=None):
-    """Evaluate 100% date-driven cycle state and inclusive grace boundaries from server time."""
-    now = _truncate_ms(_to_naive_dt(now_dt) if now_dt is not None else _to_naive_dt(now_datetime()))
-    server_now_iso = _to_site_iso(now)
-    grace_days_int = max(0, cint(grace_days or 0))
-    start_obj = _parse_date(start_date)
-    end_obj = _parse_date(end_date)
-    start_str = start_obj.isoformat() if start_obj else None
-
-    if not end_obj:
-        return {
-            "state": "active",
-            "is_expired": False,
-            "block_non_admin_login": False,
-            "show_popup": False,
-            "show_countdown": False,
-            "allow_dismiss": True,
-            "grace_remaining_seconds": 0,
-            "remaining_seconds": 0,
-            "start_date": start_str,
-            "end_date": None,
-            "warning_start_date": None,
-            "grace_start_date": None,
-            "grace_end_date": None,
-            "grace_days": grace_days_int,
-            "cycle_key": f"{start_str or ''}:",
-            "server_time": str(now),
-            "server_now_iso": server_now_iso,
-            "grace_start_iso": None,
-            "grace_end_iso": None,
-        }
-
-    warning_start_obj = end_obj - timedelta(days=WARNING_DAYS)
-    grace_start_obj = end_obj + timedelta(days=1)
-    grace_end_obj = end_obj + timedelta(days=grace_days_int)
-
-    warning_start = _start_of_day(warning_start_obj)
-    end_eod = _end_of_day(end_obj)
-    grace_start = _start_of_day(grace_start_obj)
-    grace_end = _end_of_day(grace_end_obj)
-
-    end_str = end_obj.isoformat()
-    cycle_key = f"{start_str or ''}:{end_str}"
-    grace_start_iso = _to_site_iso(grace_start)
-    grace_end_iso = _to_site_iso(grace_end)
-
-    if now < warning_start:
-        state = "active"
-        grace_remaining_seconds = 0
-        remaining_seconds = 0
-        show_popup = False
-        show_countdown = False
-        allow_dismiss = True
-        block_non_admin_login = False
-    elif now <= end_eod:
-        state = "warning"
-        grace_remaining_seconds = 0
-        remaining_seconds = 0
-        show_popup = True
-        show_countdown = False
-        allow_dismiss = True
-        block_non_admin_login = False
-    elif now <= grace_end:
-        state = "grace"
-        grace_remaining_seconds = max(0, int((grace_end - now).total_seconds()))
-        remaining_seconds = grace_remaining_seconds
-        show_popup = True
-        show_countdown = True
-        allow_dismiss = True
-        block_non_admin_login = False
-    else:
-        state = "expired"
-        grace_remaining_seconds = 0
-        remaining_seconds = 0
-        show_popup = True
-        show_countdown = True
-        allow_dismiss = False
-        block_non_admin_login = True
-
-    return {
-        "state": state,
-        "is_expired": state == "expired",
-        "block_non_admin_login": block_non_admin_login,
-        "show_popup": show_popup,
-        "show_countdown": show_countdown,
-        "allow_dismiss": allow_dismiss,
-        "grace_remaining_seconds": grace_remaining_seconds,
-        "remaining_seconds": remaining_seconds,
-        "start_date": start_str,
-        "end_date": end_str,
-        "warning_start_date": warning_start_obj.isoformat(),
-        "grace_start_date": grace_start_obj.isoformat(),
-        "grace_end_date": grace_end_obj.isoformat(),
-        "grace_days": grace_days_int,
-        "cycle_key": cycle_key,
-        "server_time": str(now),
-        "server_now_iso": server_now_iso,
-        "grace_start_iso": grace_start_iso,
-        "grace_end_iso": grace_end_iso,
-    }
 
 
 def _current_user(login_manager=None):

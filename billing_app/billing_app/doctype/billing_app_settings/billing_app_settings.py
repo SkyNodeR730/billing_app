@@ -5,7 +5,7 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import cint
 
-from billing_app.api import DEFAULT_WARNING_MESSAGE, DEFAULT_WARNING_TITLE, _parse_date
+from billing_app.utils import DEFAULT_WARNING_MESSAGE, DEFAULT_WARNING_TITLE, _parse_date
 
 
 class BillingAppSettings(Document):
