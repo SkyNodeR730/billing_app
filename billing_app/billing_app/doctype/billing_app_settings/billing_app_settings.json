@@ -4,75 +4,65 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "is_enabled",
   "billing_dates_section",
-  "start_date",
-  "end_date",
-  "grace_days",
+  "billing_start_date",
+  "billing_end_date",
+  "grace_period_days",
   "modal_content_section",
-  "logo",
-  "warning_title",
-  "warning_message",
-  "notification_text"
+  "notification_text",
+  "banner_image"
  ],
  "fields": [
+  {
+   "default": "1",
+   "fieldname": "is_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Billing Tracking"
+  },
   {
    "fieldname": "billing_dates_section",
    "fieldtype": "Section Break",
    "label": "Billing Dates"
   },
   {
-   "fieldname": "start_date",
+   "fieldname": "billing_start_date",
    "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "Start Date"
+   "label": "Billing Start Date"
   },
   {
-   "fieldname": "end_date",
+   "fieldname": "billing_end_date",
    "fieldtype": "Date",
    "in_list_view": 1,
-   "label": "End Date"
+   "label": "Billing End Date"
   },
   {
    "default": "0",
-   "fieldname": "grace_days",
+   "fieldname": "grace_period_days",
    "fieldtype": "Int",
-   "label": "Grace Days"
+   "label": "Grace Period (Days)"
   },
   {
    "fieldname": "modal_content_section",
    "fieldtype": "Section Break",
-   "label": "Popup & Notification Content"
+   "label": "Modal Content"
   },
   {
-   "description": "Optional custom logo at the top of the popup modal and /billing-page. Defaults to /assets/billing_app/images/billing_logo.png.",
-   "fieldname": "logo",
-   "fieldtype": "Attach Image",
-   "label": "Logo"
-  },
-  {
-   "default": "Subscription Expiring Soon",
-   "description": "Heading shown in the 2-day pre-expiry warning popup.",
-   "fieldname": "warning_title",
-   "fieldtype": "Data",
-   "label": "Warning Title"
-  },
-  {
-   "default": "Subscription notice: please review your billing status.",
-   "description": "Message shown only during the 2-day pre-expiry warning window (separate from Notification Text).",
-   "fieldname": "warning_message",
-   "fieldtype": "Small Text",
-   "label": "Warning Message"
-  },
-  {
-   "description": "Notification message shown during grace period and expired states.",
    "fieldname": "notification_text",
-   "fieldtype": "Small Text",
-   "label": "Notification Text"
+   "fieldtype": "Text",
+   "label": "Notification Text",
+   "description": "Custom message to show inside the popup."
+  },
+  {
+   "fieldname": "banner_image",
+   "fieldtype": "Attach Image",
+   "label": "Banner Image"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 05:35:00.000000",
+ "modified": "2026-09-28 23:25:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",
@@ -82,10 +72,18 @@
    "create": 1,
    "delete": 1,
    "email": 1,
-   "export": 1,
    "print": 1,
    "read": 1,
-   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
    "role": "Administrator",
    "share": 1,
    "write": 1

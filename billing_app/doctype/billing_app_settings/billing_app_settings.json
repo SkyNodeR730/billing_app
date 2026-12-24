@@ -1,0 +1,95 @@
+{
+ "actions": [],
+ "creation": "2026-09-28 23:20:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "is_enabled",
+  "billing_dates_section",
+  "billing_start_date",
+  "billing_end_date",
+  "grace_period_days",
+  "modal_content_section",
+  "notification_text",
+  "banner_image"
+ ],
+ "fields": [
+  {
+   "default": "1",
+   "fieldname": "is_enabled",
+   "fieldtype": "Check",
+   "label": "Enable Billing Tracking"
+  },
+  {
+   "fieldname": "billing_dates_section",
+   "fieldtype": "Section Break",
+   "label": "Billing Dates"
+  },
+  {
+   "fieldname": "billing_start_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Billing Start Date"
+  },
+  {
+   "fieldname": "billing_end_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Billing End Date"
+  },
+  {
+   "default": "0",
+   "fieldname": "grace_period_days",
+   "fieldtype": "Int",
+   "label": "Grace Period (Days)"
+  },
+  {
+   "fieldname": "modal_content_section",
+   "fieldtype": "Section Break",
+   "label": "Modal Content"
+  },
+  {
+   "fieldname": "notification_text",
+   "fieldtype": "Text",
+   "label": "Notification Text",
+   "description": "Custom message to show inside the popup."
+  },
+  {
+   "fieldname": "banner_image",
+   "fieldtype": "Attach Image",
+   "label": "Banner Image"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-09-28 23:25:00.000000",
+ "modified_by": "Administrator",
+ "module": "Billing App",
+ "name": "Billing App Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Administrator",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

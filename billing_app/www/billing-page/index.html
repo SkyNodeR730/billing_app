@@ -1,37 +1,26 @@
 {% extends "templates/web.html" %}
 
 {% block head_include %}
-{{ include_style("billing_popup.bundle.css") }}
+<link rel="stylesheet" href="/assets/billing_app/css/billing_popup.css">
 <link rel="stylesheet" href="{{ '/billing-page/index.css' | abs_url }}">
 {% endblock %}
 
 {% block title %}Billing Notice{% endblock %}
 
 {% block page_content %}
-<!-- Full-screen blurred backdrop -->
+<!-- Full-screen blurred backdrop — clicking it dismisses (warning only) -->
 <div id="billing-backdrop" class="billing-page-backdrop"></div>
 
 <!-- Glassmorphism Modal Card -->
 <div id="billing-card" class="billing-page-card" role="dialog" aria-modal="true" aria-label="Billing Notice">
 
-    <!-- Close button (hidden for non-Administrator users when expired) -->
-    <button
-        id="billing-close-btn"
-        class="billing-page-close"
-        aria-label="Close"
-        {% if access_blocked %}style="display:none;"{% endif %}
-    >&times;</button>
+    <!-- Close button (hidden in lockout mode via JS) -->
+    <button id="billing-close-btn" class="billing-page-close" aria-label="Close">&times;</button>
 
-    <!-- Logo -->
-    <div class="billing-page-logo-wrap">
-        <img
-            id="billing-page-logo"
-            class="billing-modal-logo"
-            src="{{ logo_url or '/assets/billing_app/images/billing_logo.png' }}"
-            data-fallback="/assets/billing_app/images/billing_logo.png"
-            alt="Billing Logo"
-        >
-    </div>
+    <!-- Optional banner image -->
+    {% if banner_image %}
+    <img src="{{ banner_image }}" alt="Billing Banner" class="billing-page-banner">
+    {% endif %}
 
     <!-- Status badge -->
     <div id="billing-badge" class="billing-page-badge
@@ -39,48 +28,32 @@
         {% elif mode == 'grace' %}badge-grace
         {% elif mode == 'expired' %}badge-expired
         {% else %}badge-info{% endif %}">
-        {% if mode == 'warning' %}Subscription Expiring Soon
-        {% elif mode == 'grace' %}Grace Period Active
-        {% elif mode == 'expired' %}Subscription Expired
-        {% else %}Billing Notice{% endif %}
+        {% if mode == 'warning' %}⚠ Subscription Expiring Soon
+        {% elif mode == 'grace' %}🕐 Grace Period Active
+        {% elif mode == 'expired' %}🔒 Subscription Expired
+        {% else %}ℹ Billing Notice{% endif %}
     </div>
 
     <!-- Heading -->
-    <h1 id="billing-heading" class="billing-page-heading">{{ popup_title }}</h1>
+    <h1 class="billing-page-heading">Subscription Notice</h1>
 
     <!-- Notification text from settings -->
-    <div class="billing-page-notice-box">
-        <p id="billing-notice-text" class="billing-page-text">{{ notification_text }}</p>
-    </div>
+    <p class="billing-page-text">{{ notification_text }}</p>
 
-    {% if end_date or grace_end_date %}
-    <div id="billing-meta" class="billing-page-meta">
-        {% if end_date %}<span>End Date: <strong>{{ end_date }}</strong></span>{% endif %}
-        {% if grace_end_date %}<span>Grace Ends: <strong>{{ grace_end_date }}</strong></span>{% endif %}
-    </div>
+    <!-- Live countdown timer -->
+    {% if mode in ('warning', 'grace') %}
+    <div class="billing-page-timer-label">Time Remaining</div>
+    <div id="billing-timer" class="billing-page-timer">--:--:--:--</div>
+    {% elif mode == 'expired' %}
+    <div id="billing-timer" class="billing-page-timer expired-timer">EXPIRED</div>
     {% endif %}
 
-    <!-- Reverse countdown timer (only grace/expired) -->
-    <div id="billing-timer-wrap" {% if not show_countdown %}style="display:none;"{% endif %}>
-        <div id="billing-timer-label" class="billing-page-timer-label">
-            {% if mode == 'expired' %}Grace Period Ended{% else %}Grace Period Ends In{% endif %}
-        </div>
-        <div id="billing-timer" class="billing-page-timer {% if mode == 'expired' %}expired-timer{% endif %}">
-            {% if mode == 'expired' %}00:00:00:00 left{% else %}--:--:--:-- left{% endif %}
-        </div>
-    </div>
-
     <!-- Action buttons -->
-    <div id="billing-actions" class="billing-page-actions">
-        {% if mode == 'expired' %}
-            {% if is_admin %}
-            <a href="/app" id="billing-admin-home-btn" class="billing-btn billing-btn-primary">Continue to Desk</a>
-            {% else %}
-            <a href="/login" id="billing-login-btn" class="billing-btn billing-btn-primary">Administrator Sign In</a>
-            {% endif %}
-            <a href="mailto:admin@example.com" class="billing-btn billing-btn-danger">Contact Administrator</a>
-        {% else %}
-            <button id="billing-ok-btn" class="billing-btn billing-btn-primary">Continue to System</button>
+    <div class="billing-page-actions">
+        {% if mode in ('warning', 'grace') %}
+        <button id="billing-ok-btn" class="billing-btn billing-btn-primary">Continue to System</button>
+        {% elif mode == 'expired' %}
+        <a href="mailto:admin@example.com" class="billing-btn billing-btn-danger">Contact Administrator</a>
         {% endif %}
     </div>
 
@@ -88,7 +61,11 @@
 
 <!-- Pass server-side context to JS -->
 <script>
-    window.__BILLING__ = {{ billing_payload_json }};
+    window.__BILLING__ = {
+        mode: "{{ mode }}",
+        seconds_left: {{ seconds_left | int }},
+        access_blocked: {{ "true" if access_blocked else "false" }}
+    };
 </script>
 <script src="{{ '/billing-page/index.js' | abs_url }}"></script>
 {% endblock %}

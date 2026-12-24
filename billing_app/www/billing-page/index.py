@@ -1,93 +1,60 @@
-import json
-
 import frappe
-
-from billing_app.api import (
-    DEFAULT_LOGO_URL,
-    DEFAULT_MESSAGE,
-    DEFAULT_WARNING_MESSAGE,
-    DEFAULT_WARNING_TITLE,
-    _is_admin_identifier,
-    get_billing_state,
-)
+from frappe.utils import now_datetime, get_datetime, add_to_date
 
 
 def get_context(context):
-    """Populate billing page context from single-source-of-truth get_billing_state()."""
+    """
+    Calculates billing state from Billing App Settings and passes it to the template.
+    Blocks non-admin users when the subscription is fully expired.
+    """
     context.no_cache = 1
     context.show_sidebar = False
     context.show_footer = False
     context.title = "Billing Notice"
 
-    context.mode = "active"
-    context.is_expired = False
-    context.is_admin = False
-    context.show_countdown = False
-    context.grace_remaining_seconds = 0
+    # Defaults
+    context.is_enabled = False
+    context.mode = "normal"
     context.seconds_left = 0
-    context.server_now_iso = ""
-    context.grace_end_iso = ""
-    context.cycle_key = ""
-    context.end_date = ""
-    context.grace_end_date = ""
-    context.popup_title = DEFAULT_WARNING_TITLE
-    context.notification_text = DEFAULT_MESSAGE
-    context.logo_url = DEFAULT_LOGO_URL
-    context.access_blocked = False
-    context.status = frappe.request.args.get("status", "") if getattr(frappe, "request", None) else ""
+    context.notification_text = "Your subscription renewal is due soon."
+    context.banner_image = None
+    context.status = frappe.request.args.get("status", "")
 
     try:
-        state = get_billing_state() or {}
-        mode = state.get("state") or state.get("mode") or "active"
-        is_expired = bool(state.get("is_expired") or mode == "expired")
-        user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
-        is_admin = bool(state.get("is_admin") or _is_admin_identifier(user))
+        doc = frappe.get_single("Billing App Settings")
+        context.is_enabled = bool(doc.is_enabled)
+        context.notification_text = doc.notification_text or context.notification_text
+        context.banner_image = doc.banner_image or None
 
-        if mode == "warning":
-            notice_text = state.get("popup_message") or DEFAULT_WARNING_MESSAGE
+        if not doc.is_enabled or not doc.billing_end_date:
+            return
+
+        now = now_datetime()
+        end_date = get_datetime(doc.billing_end_date)
+        grace_days = doc.grace_period_days or 0
+        grace_end_date = add_to_date(end_date, days=grace_days)
+
+        seconds_left = (end_date - now).total_seconds()
+        grace_seconds_left = (grace_end_date - now).total_seconds()
+
+        if seconds_left > 3 * 86400:
+            context.mode = "normal"
+        elif seconds_left > 0:
+            context.mode = "warning"
+            context.seconds_left = int(seconds_left)
+        elif grace_seconds_left > 0:
+            context.mode = "grace"
+            context.seconds_left = int(grace_seconds_left)
         else:
-            notice_text = state.get("popup_message") or state.get("notification_text") or DEFAULT_MESSAGE
+            context.mode = "expired"
+            context.seconds_left = 0
 
-        grace_remaining = int(state.get("grace_remaining_seconds") or state.get("seconds_left") or 0)
+        # Hard block for fully expired non-admin users
+        user = frappe.session.user
+        if context.mode == "expired":
+            if user != "Administrator" and "System Manager" not in frappe.get_roles(user):
+                # Keep them on this page — do not allow further navigation.
+                context.access_blocked = True
 
-        context.mode = mode
-        context.is_expired = is_expired
-        context.is_admin = is_admin
-        context.show_countdown = bool(state.get("show_countdown"))
-        context.grace_remaining_seconds = grace_remaining
-        context.seconds_left = grace_remaining
-        context.server_now_iso = state.get("server_now_iso") or ""
-        context.grace_end_iso = state.get("grace_end_iso") or ""
-        context.cycle_key = state.get("cycle_key") or ""
-        context.end_date = state.get("end_date") or ""
-        context.grace_end_date = state.get("grace_end_date") or ""
-        context.popup_title = state.get("popup_title") or "Subscription Notice"
-        context.notification_text = notice_text
-        context.logo_url = state.get("logo_url") or DEFAULT_LOGO_URL
-        context.access_blocked = bool(is_expired and not is_admin)
     except Exception:
-        try:
-            frappe.log_error(title="billing_app.billing_page_context", message=frappe.get_traceback())
-        except Exception:
-            pass
-
-    payload = {
-        "mode": context.mode,
-        "state": context.mode,
-        "is_expired": context.is_expired,
-        "is_admin": context.is_admin,
-        "show_countdown": context.show_countdown,
-        "grace_remaining_seconds": context.grace_remaining_seconds,
-        "seconds_left": context.seconds_left,
-        "server_now_iso": context.server_now_iso,
-        "grace_end_iso": context.grace_end_iso,
-        "cycle_key": context.cycle_key,
-        "end_date": context.end_date,
-        "grace_end_date": context.grace_end_date,
-        "popup_title": context.popup_title,
-        "notification_text": context.notification_text,
-        "logo_url": context.logo_url,
-        "default_logo_url": DEFAULT_LOGO_URL,
-        "access_blocked": context.access_blocked,
-    }
-    context.billing_payload_json = json.dumps(payload).replace("</", "<\\/")
+        frappe.log_error(title="Billing Page Context Error", message=frappe.get_traceback())
