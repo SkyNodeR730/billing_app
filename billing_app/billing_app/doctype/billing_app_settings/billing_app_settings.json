@@ -49,10 +49,10 @@
    "label": "Modal Content"
   },
   {
-   "description": "Custom message to show inside the popup.",
    "fieldname": "notification_text",
    "fieldtype": "Text",
-   "label": "Notification Text"
+   "label": "Notification Text",
+   "description": "Custom message to show inside the popup."
   },
   {
    "fieldname": "banner_image",
@@ -62,12 +62,22 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 05:00:00.000000",
+ "modified": "2026-09-28 23:25:00.000000",
  "modified_by": "Administrator",
  "module": "Billing App",
  "name": "Billing App Settings",
  "owner": "Administrator",
  "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
   {
    "create": 1,
    "delete": 1,
