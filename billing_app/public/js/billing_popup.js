@@ -188,10 +188,11 @@
         if (isDismissed()) return;
         if (document.getElementById('snsBannerBackdrop')) return;
 
-        fetch('/api/method/billing_app.api.get_billing_state', {
+        fetch('/api/method/billing_app.api.get_billing_state?_=' + Date.now(), {
             method:      'GET',
             credentials: 'same-origin',
-            headers:     { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+            cache:       'no-store',
+            headers:     { 'Accept': 'application/json', 'Cache-Control': 'no-cache', 'X-Requested-With': 'XMLHttpRequest' }
         })
         .then(function (r) {
             if (!r.ok) return null;

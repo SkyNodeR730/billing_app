@@ -758,8 +758,11 @@ html, body {
     }
   }
 
-  // Fetch initial seconds from API
-  fetch('/api/method/billing_app.api.get_billing_state')
+  // Fetch initial seconds from API (no stale cache)
+  fetch('/api/method/billing_app.api.get_billing_state?_=' + Date.now(), {
+    credentials: 'include',
+    cache: 'no-store'
+  })
     .then(r => r.json())
     .then(data => {
       const res = data.message || {};

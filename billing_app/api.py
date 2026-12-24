@@ -1,5 +1,17 @@
+from datetime import date, datetime, time, timedelta
+
 import frappe
-from frappe.utils import now_datetime, get_datetime
+from frappe.utils import cint, get_datetime, getdate, now_datetime
+
+
+_DATE_FORMATS = (
+    "%Y-%m-%d",
+    "%d-%m-%Y",
+    "%d-%m-%y",
+    "%Y/%m/%d",
+    "%d/%m/%Y",
+    "%d/%m/%y",
+)
 
 
 # ── Whitelisted paths that must never be redirected ──────────────────────────
@@ -67,11 +79,55 @@ def _extract_login_payload():
     return cmd, usr
 
 
+def _parse_date(value):
+    """Parse date, datetime, YYYY-MM-DD, DD-MM-YY, or DD-MM-YYYY safely into datetime.date."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(cleaned, fmt).date()
+        except ValueError:
+            continue
+
+    if len(cleaned) > 10 and cleaned[10] in ("T", " "):
+        date_part = cleaned[:10]
+        for fmt in _DATE_FORMATS:
+            try:
+                return datetime.strptime(date_part, fmt).date()
+            except ValueError:
+                continue
+
+    try:
+        parsed = getdate(cleaned)
+        if isinstance(parsed, datetime):
+            return parsed.date()
+        if isinstance(parsed, date):
+            return parsed
+    except Exception:
+        pass
+
+    try:
+        normalized = f"{cleaned[:-1]}+00:00" if cleaned.endswith("Z") else cleaned
+        dt = get_datetime(normalized)
+        return dt.date() if dt else None
+    except Exception:
+        return None
+
+
 def _raise_locked_error():
     """Reject non-Administrator login attempts with HTTP 403 and no session."""
     frappe.local.response["http_status_code"] = 403
     frappe.local.response["billing_locked"] = True
     frappe.local.response["redirect_url"] = "/billing-page?status=expired"
+    frappe.local.response["message"] = LOCKED_MESSAGE
     err = frappe.AuthenticationError(LOCKED_MESSAGE)
     err.http_status_code = 403
     raise err
@@ -79,9 +135,10 @@ def _raise_locked_error():
 
 def _get_billing_status():
     """
-    Internal helper — returns a dict with mode and seconds_left.
+    Internal helper — reads tabSingles directly (no AttributeError across legacy/new schemas)
+    and returns a dict with mode and seconds_left.
     Modes: 'normal' | 'warning' | 'grace' | 'expired'
-    Returns None if billing tracking is disabled or not configured.
+    Returns None if billing tracking is explicitly disabled or no end date is configured.
     """
     try:
         if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
@@ -89,23 +146,46 @@ def _get_billing_status():
         if not getattr(frappe, "db", None) or not frappe.db.table_exists("tabSingles"):
             return None
 
-        doc = frappe.get_single("Billing App Settings")
-        if not doc.is_enabled or not doc.billing_end_date:
+        singles = frappe.db.get_singles_dict("Billing App Settings") or {}
+
+        # Respect explicit is_enabled=0 from legacy schema; treat missing/blank row as enabled
+        # so sites migrated onto the newer schema (without is_enabled) stay enforced.
+        raw_enabled = singles.get("is_enabled")
+        if raw_enabled in (0, "0", False, "false", "False"):
             return None
 
-        now = now_datetime()
-        end_date = get_datetime(doc.billing_end_date)
-        grace_days = doc.grace_period_days or 0
-        grace_end_date = frappe.utils.add_to_date(end_date, days=grace_days)
+        using_legacy_end = bool(str(singles.get("billing_end_date") or "").strip())
+        raw_end = singles.get("billing_end_date") if using_legacy_end else singles.get("end_date")
+        end_obj = _parse_date(raw_end)
+        if not end_obj:
+            return None
 
-        seconds_left = (end_date - now).total_seconds()
-        grace_seconds_left = (grace_end_date - now).total_seconds()
+        if using_legacy_end:
+            raw_grace = singles.get("grace_period_days")
+            if raw_grace in (None, ""):
+                raw_grace = singles.get("grace_days")
+        else:
+            raw_grace = singles.get("grace_days")
+            if raw_grace in (None, ""):
+                raw_grace = singles.get("grace_period_days")
+
+        grace_days = max(0, int(cint(raw_grace or 0)))
+
+        now = now_datetime()
+        if getattr(now, "tzinfo", None) is not None:
+            now = now.replace(tzinfo=None)
+        now = now.replace(microsecond=0)
+
+        end_dt = datetime.combine(end_obj, time(23, 59, 59))
+        grace_end_dt = datetime.combine(end_obj + timedelta(days=grace_days), time(23, 59, 59))
+
+        seconds_left = (end_dt - now).total_seconds()
+        grace_seconds_left = (grace_end_dt - now).total_seconds()
 
         if seconds_left > 3 * 86400:
             mode = "normal"
         elif seconds_left > 0:
             mode = "warning"
-            seconds_left = seconds_left
         elif grace_seconds_left > 0:
             mode = "grace"
             seconds_left = grace_seconds_left
@@ -113,11 +193,24 @@ def _get_billing_status():
             mode = "expired"
             seconds_left = 0
 
+        notification_text = str(
+            singles.get("notification_text")
+            or singles.get("popup_message")
+            or ""
+        ).strip() or "Your subscription renewal is due."
+        banner_image = str(
+            singles.get("banner_image")
+            or singles.get("logo")
+            or ""
+        ).strip() or None
+
         return {
             "mode": mode,
             "seconds_left": int(max(0, seconds_left)),
-            "notification_text": doc.notification_text or "Your subscription renewal is due.",
-            "banner_image": doc.banner_image or None,
+            "notification_text": notification_text,
+            "banner_image": banner_image,
+            "end_date": end_obj.isoformat(),
+            "grace_end_date": (end_obj + timedelta(days=grace_days)).isoformat(),
         }
     except Exception:
         frappe.log_error(title="Billing App Status Error", message=frappe.get_traceback())
@@ -247,6 +340,8 @@ def get_billing_state():
             "seconds_left": status["seconds_left"],
             "notification_text": status["notification_text"],
             "banner_image": status["banner_image"],
+            "end_date": status.get("end_date"),
+            "grace_end_date": status.get("grace_end_date"),
         }
 
     except Exception:
