@@ -3,5 +3,9 @@
 
 from frappe.model.document import Document
 
+
 class BillingAppSettings(Document):
-	pass
+    def on_update(self):
+        from billing_app.api import on_billing_settings_update
+
+        on_billing_settings_update(self, "on_update")

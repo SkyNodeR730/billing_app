@@ -46,6 +46,20 @@ _DATE_FORMATS = (
 )
 
 
+def _table_exists(doctype_name):
+    """Check table existence safely in Frappe v15 (table_exists prepends 'tab')."""
+    clean = doctype_name[3:] if doctype_name.startswith("tab") else doctype_name
+    try:
+        if frappe.db.table_exists(clean):
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(frappe.db.sql("SHOW TABLES LIKE %s", (f"tab{clean}",)))
+    except Exception:
+        return False
+
+
 def _is_db_ready(require_user_table=False):
     """Return False during install/migrate/patch or before core tables exist."""
     if (
@@ -56,9 +70,9 @@ def _is_db_ready(require_user_table=False):
         return False
     if not getattr(frappe, "db", None):
         return False
-    if not frappe.db.table_exists("tabSingles"):
+    if not _table_exists("Singles"):
         return False
-    if require_user_table and not frappe.db.table_exists("tabUser"):
+    if require_user_table and not _table_exists("User"):
         return False
     return True
 

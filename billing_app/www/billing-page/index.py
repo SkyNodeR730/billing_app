@@ -1,6 +1,6 @@
 import frappe
 
-from billing_app.api import _get_billing_status
+from billing_app.api import _get_billing_status, sync_users_billing_lock
 
 
 def get_context(context):
@@ -24,6 +24,7 @@ def get_context(context):
 
     try:
         status = _get_billing_status()
+        sync_users_billing_lock(commit=True)
         if not status:
             return
 

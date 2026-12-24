@@ -29,8 +29,11 @@ doc_events = {
     }
 }
 
-# Periodic sync so users are disabled promptly once grace period ends even without web traffic
+# Periodic sync so users are disabled/re-enabled automatically even without web traffic
 scheduler_events = {
+    "all": [
+        "billing_app.api.sync_users_billing_lock",
+    ],
     "cron": {
         "*/5 * * * *": [
             "billing_app.api.sync_users_billing_lock",
