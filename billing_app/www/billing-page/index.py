@@ -24,13 +24,13 @@ def get_context(context):
             return
 
         context.is_enabled = True
-        context.mode = status["mode"]
+        context.mode = status["state"]
         context.seconds_left = status["seconds_left"]
         context.notification_text = status["notification_text"] or context.notification_text
         context.banner_image = status["banner_image"]
 
         user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
-        if status["login_blocked"] and not _is_admin_identifier(user):
+        if status["is_expired"] and not _is_admin_identifier(user):
             context.access_blocked = True
     except Exception:
         _safe_log_error("Billing Page Context Error")

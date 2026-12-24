@@ -50,9 +50,9 @@
 
     <!-- Action buttons -->
     <div class="billing-page-actions">
-        {% if mode == 'warning' %}
+        {% if mode in ('warning', 'grace') %}
         <button id="billing-ok-btn" class="billing-btn billing-btn-primary">Continue to System</button>
-        {% elif mode in ('grace', 'expired') %}
+        {% elif mode == 'expired' %}
         <a href="mailto:admin@example.com" class="billing-btn billing-btn-danger">Contact Administrator</a>
         <a href="/login" class="billing-btn billing-btn-primary">Administrator Sign In</a>
         {% endif %}

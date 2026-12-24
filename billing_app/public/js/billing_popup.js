@@ -1,6 +1,5 @@
 // billing_popup.js — Public Site & Desk Billing Notification Popup
-// Loaded via billing_popup.bundle.js and classic /assets/billing_app/js/billing_popup.js.
-// Shows a centered popup with reverse timer when subscription is in warning, grace, or expired.
+// Bundled by billing_popup.bundle.js for /login, website routes, and Desk.
 
 (function () {
     "use strict";
@@ -16,15 +15,12 @@
     }
 
     var _dismissedMode = null;
+    var _dismissedAuthLockedInMemory = false;
     var _countdownInterval = null;
     var _pollInterval = null;
 
     function isDismissed(mode) {
         return _dismissedMode !== null && _dismissedMode === mode;
-    }
-
-    function setDismissed(mode) {
-        _dismissedMode = mode;
     }
 
     function pad(n) {
@@ -55,7 +51,7 @@
         return (
             bodyText.indexOf("billing_locked") !== -1 ||
             bodyText.indexOf("Only Administrator can log in") !== -1 ||
-            bodyText.indexOf("Subscription has ended") !== -1
+            bodyText.indexOf("Subscription expired") !== -1
         );
     }
 
@@ -140,7 +136,7 @@
             "}" +
             "#snsPopupTimerWrap {" +
                 "background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px;" +
-                "padding: 16px 24px; display: inline-block; width: 100%; max-width: 400px;" +
+                "padding: 16px 24px; display: inline-block; width: 100%; max-width: 400px; margin-bottom: 16px;" +
             "}" +
             "#snsPopupTimerLabel {" +
                 "display: block; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;" +
@@ -148,6 +144,10 @@
             "#snsPopupTimer {" +
                 "display: block; font-family: 'SF Mono', 'Courier New', monospace; font-size: 28px; font-weight: 800; color: #ef4444; letter-spacing: 2px;" +
                 "animation: snsTimerPulse 2s infinite;" +
+            "}" +
+            ".snsPopupActionBtn {" +
+                "margin-top: 4px; padding: 10px 20px; border-radius: 8px; border: 1px solid #cbd5e1;" +
+                "background: #1e293b; color: #ffffff; font-size: 13px; font-weight: 600; cursor: pointer;" +
             "}";
         (document.head || document.documentElement).appendChild(s);
     }
@@ -173,8 +173,12 @@
         }
     }
 
-    function dismissBanner(mode) {
-        setDismissed(mode);
+    function dismissBanner(mode, isLockedOnAuth) {
+        if (isLockedOnAuth) {
+            _dismissedAuthLockedInMemory = true;
+        } else {
+            _dismissedMode = mode;
+        }
         removeBanner(true);
     }
 
@@ -183,23 +187,28 @@
         ensureStyles();
         removeBanner(false);
 
-        var mode = data.mode || "expired";
+        var mode = data.state || data.mode || "expired";
         var secondsLeft = parseInt(data.seconds_left || 0, 10) || 0;
         var msg = data.notification_text || "Your subscription requires attention. Please contact the administrator.";
         var imageUrl = data.banner_image || "";
-        var isExpired = mode === "expired";
+        var isExpired = mode === "expired" || Boolean(data.is_expired) || Boolean(data.block_non_admin_login);
+        var isAdmin = Boolean(data.is_admin);
+        var onAuthRoute = isAuthPage(window.location.pathname || "");
+        var canDismiss = !isExpired || isAdmin;
 
         var titleText = "Notification";
         if (mode === "warning") titleText = "Subscription Expiring Soon";
         if (mode === "grace") titleText = "Grace Period Active";
-        if (mode === "expired") titleText = "Subscription Expired";
+        if (isExpired) titleText = "Subscription Expired";
 
         var backdrop = document.createElement("div");
         backdrop.id = "snsBannerBackdrop";
         backdrop.dataset.mode = mode;
-        backdrop.addEventListener("click", function () {
-            dismissBanner(mode);
-        });
+        if (canDismiss) {
+            backdrop.addEventListener("click", function () {
+                dismissBanner(mode, false);
+            });
+        }
 
         var popup = document.createElement("div");
         popup.id = "snsBillingPopup";
@@ -207,13 +216,18 @@
             e.stopPropagation();
         });
 
+        var closeHtml = canDismiss ? '<button id="snsPopupClose" type="button" aria-label="Close">&#x2715;</button>' : "";
         var imgHtml = imageUrl ? '<img id="snsPopupImage" src="' + escapeHtml(imageUrl) + '" alt="Banner">' : "";
         var timerHtml = isExpired
             ? '<span id="snsPopupTimer" style="animation:none;color:#64748b;">EXPIRED</span>'
             : '<span id="snsPopupTimer">' + formatCountdown(secondsLeft) + "</span>";
+        var adminAuthBtnHtml =
+            isExpired && onAuthRoute && !isAdmin
+                ? '<button id="snsPopupAdminLoginBtn" type="button" class="snsPopupActionBtn">Administrator Sign In</button>'
+                : "";
 
         popup.innerHTML =
-            '<button id="snsPopupClose" type="button" aria-label="Close">&#x2715;</button>' +
+            closeHtml +
             imgHtml +
             '<div id="snsPopupContent">' +
                 '<h2 id="snsPopupTitle">' + titleText + "</h2>" +
@@ -222,6 +236,7 @@
                     '<span id="snsPopupTimerLabel">Time Remaining</span>' +
                     timerHtml +
                 "</div>" +
+                adminAuthBtnHtml +
             "</div>";
 
         backdrop.appendChild(popup);
@@ -230,7 +245,14 @@
         var closeBtn = document.getElementById("snsPopupClose");
         if (closeBtn) {
             closeBtn.addEventListener("click", function () {
-                dismissBanner(mode);
+                dismissBanner(mode, false);
+            });
+        }
+
+        var adminBtn = document.getElementById("snsPopupAdminLoginBtn");
+        if (adminBtn) {
+            adminBtn.addEventListener("click", function () {
+                dismissBanner(mode, true);
             });
         }
 
@@ -275,20 +297,27 @@
             .then(function (data) {
                 if (!data || !data.message) return;
                 var msg = data.message;
-                var mode = msg.mode || "normal";
+                var mode = msg.state || msg.mode || "active";
+                var isExpired = mode === "expired" || Boolean(msg.is_expired) || Boolean(msg.block_non_admin_login);
+                var onAuthRoute = isAuthPage(window.location.pathname || "");
 
                 if (!msg.is_enabled || !msg.show_popup) {
                     _dismissedMode = null;
+                    _dismissedAuthLockedInMemory = false;
                     removeBanner(false);
                     return;
                 }
 
-                if (msg.login_blocked && !msg.is_admin && !msg.is_guest && !isAuthPage(window.location.pathname || "")) {
-                    window.location.replace(msg.redirect_url || ("/billing-page?status=" + mode));
+                if (isExpired && !msg.is_admin && !msg.is_guest && !onAuthRoute) {
+                    window.location.replace(msg.redirect_url || "/billing-page");
                     return;
                 }
 
-                if (!forceRefresh && isDismissed(mode)) {
+                if (isExpired && onAuthRoute && _dismissedAuthLockedInMemory) {
+                    return;
+                }
+
+                if (!forceRefresh && !isExpired && isDismissed(mode)) {
                     return;
                 }
 
