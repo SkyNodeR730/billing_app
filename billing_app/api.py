@@ -28,7 +28,14 @@ DESK_ONLY = True
 
 LOCKED_MESSAGE = "Your subscription grace period has expired. Only Administrator can log in."
 PROTECTED_USERS = frozenset({"Administrator", "Guest"})
-DISABLED_USERS_KEY = "_billing_disabled_users"
+
+# Stored under its own tabSingles doctype so saving "Billing App Settings"
+# (which runs DELETE FROM tabSingles WHERE doctype='Billing App Settings')
+# NEVER wipes the list of disabled users.
+LOCK_STATE_DOCTYPE = "Billing App Lock State"
+LOCK_STATE_USERS_FIELD = "disabled_users"
+LOCK_STATE_ACTIVE_FIELD = "lock_active"
+LEGACY_DISABLED_USERS_KEY = "_billing_disabled_users"
 
 EXEMPT_API_PATHS = frozenset({
     "/api/method/login",
@@ -165,35 +172,71 @@ def _raise_locked_error():
     raise err
 
 
-def _get_stored_disabled_users():
-    """Return list of users previously disabled by billing_app."""
+def _get_lock_single(doctype, field):
     rows = frappe.db.sql(
         "SELECT value FROM `tabSingles` WHERE doctype=%s AND field=%s LIMIT 1",
-        ("Billing App Settings", DISABLED_USERS_KEY),
+        (doctype, field),
     )
-    if not rows or not rows[0][0]:
-        return []
-    try:
-        data = json.loads(rows[0][0])
-        if isinstance(data, list):
-            return [str(u).strip() for u in data if u and str(u).strip() not in PROTECTED_USERS]
-    except Exception:
-        pass
-    return []
+    return rows[0][0] if rows else None
 
 
-def _save_stored_disabled_users(users):
-    """Persist the list of billing-disabled users in tabSingles (or clear when empty)."""
-    cleaned = sorted({str(u).strip() for u in users if u and str(u).strip() not in PROTECTED_USERS})
+def _set_lock_single(doctype, field, value):
     frappe.db.sql(
         "DELETE FROM `tabSingles` WHERE doctype=%s AND field=%s",
-        ("Billing App Settings", DISABLED_USERS_KEY),
+        (doctype, field),
     )
-    if cleaned:
+    if value is not None and value != "":
         frappe.db.sql(
             "INSERT INTO `tabSingles` (doctype, field, value) VALUES (%s, %s, %s)",
-            ("Billing App Settings", DISABLED_USERS_KEY, json.dumps(cleaned)),
+            (doctype, field, value),
         )
+
+
+def _get_stored_disabled_users():
+    """Return list of users previously disabled by billing_app (reads protected lock state + legacy key)."""
+    users = set()
+    for doctype, field in (
+        (LOCK_STATE_DOCTYPE, LOCK_STATE_USERS_FIELD),
+        ("Billing App Settings", LEGACY_DISABLED_USERS_KEY),
+    ):
+        raw = _get_lock_single(doctype, field)
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+            if isinstance(data, list):
+                for u in data:
+                    cleaned = str(u).strip()
+                    if cleaned and cleaned not in PROTECTED_USERS:
+                        users.add(cleaned)
+        except Exception:
+            pass
+    return sorted(users)
+
+
+def _save_stored_disabled_users(users, lock_active=None):
+    """Persist disabled users under Billing App Lock State (never wiped by Billing App Settings save)."""
+    cleaned = sorted({str(u).strip() for u in users if u and str(u).strip() not in PROTECTED_USERS})
+    _set_lock_single(LOCK_STATE_DOCTYPE, LOCK_STATE_USERS_FIELD, json.dumps(cleaned) if cleaned else None)
+    # Clean up any legacy key so it never goes stale
+    _set_lock_single("Billing App Settings", LEGACY_DISABLED_USERS_KEY, None)
+    if lock_active is not None:
+        _set_lock_single(LOCK_STATE_DOCTYPE, LOCK_STATE_ACTIVE_FIELD, "1" if lock_active else None)
+
+
+def _is_lock_active():
+    return _get_lock_single(LOCK_STATE_DOCTYPE, LOCK_STATE_ACTIVE_FIELD) == "1"
+
+
+def _clear_user_cache(user):
+    try:
+        frappe.clear_document_cache("User", user)
+    except Exception:
+        pass
+    try:
+        frappe.clear_cache(user=user)
+    except Exception:
+        pass
 
 
 def _clear_user_sessions(users):
@@ -208,95 +251,151 @@ def _clear_user_sessions(users):
                 frappe.db.sql("DELETE FROM `tabSessions` WHERE user=%s", (user,))
             except Exception:
                 pass
-        try:
-            frappe.clear_cache(user=user)
-        except Exception:
-            pass
+        _clear_user_cache(user)
 
 
-def _get_billing_status():
+def _read_settings_fields(doc=None):
+    """Read active Billing App Settings fields cleanly across legacy and migrated schemas."""
+    singles = frappe.db.get_singles_dict("Billing App Settings") or {}
+
+    meta = None
+    try:
+        meta = frappe.get_meta("Billing App Settings")
+    except Exception:
+        meta = None
+
+    has_legacy_fields = bool(meta and meta.has_field("billing_end_date"))
+    has_new_fields = bool(meta and meta.has_field("end_date"))
+
+    def _get(field):
+        if doc is not None:
+            return doc.get(field)
+        return singles.get(field)
+
+    if has_legacy_fields or not has_new_fields:
+        raw_enabled = _get("is_enabled")
+        is_disabled = raw_enabled in (0, "0", False, "false", "False")
+        raw_start = _get("billing_start_date")
+        raw_end = _get("billing_end_date")
+        if raw_end not in (None, ""):
+            # Do NOT fall back to stale migrated grace_days when billing_end_date is active;
+            # missing/blank grace_period_days means 0.
+            raw_grace = _get("grace_period_days")
+        else:
+            raw_start = raw_start or _get("start_date")
+            raw_end = _get("end_date")
+            raw_grace = _get("grace_days")
+            if raw_grace in (None, ""):
+                raw_grace = _get("grace_period_days")
+    else:
+        is_disabled = False
+        raw_start = _get("start_date")
+        raw_end = _get("end_date")
+        if raw_end not in (None, ""):
+            # Do NOT fall back to stale legacy grace_period_days when end_date is active;
+            # missing/blank grace_days means 0.
+            raw_grace = _get("grace_days")
+        else:
+            raw_start = raw_start or _get("billing_start_date")
+            raw_end = _get("billing_end_date")
+            raw_grace = _get("grace_period_days")
+            if raw_grace in (None, ""):
+                raw_grace = _get("grace_days")
+
+    notification_text = str(
+        _get("notification_text")
+        or _get("popup_message")
+        or ""
+    ).strip() or "Your subscription renewal is due."
+    banner_image = str(
+        _get("banner_image")
+        or _get("logo")
+        or ""
+    ).strip() or None
+
+    return {
+        "is_disabled": is_disabled,
+        "raw_start": raw_start,
+        "raw_end": raw_end,
+        "raw_grace": raw_grace,
+        "notification_text": notification_text,
+        "banner_image": banner_image,
+    }
+
+
+def _evaluate_billing_window(settings):
+    """Compute billing mode from settings dict against current server datetime."""
+    if settings["is_disabled"]:
+        return None
+
+    now = now_datetime()
+    if getattr(now, "tzinfo", None) is not None:
+        now = now.replace(tzinfo=None)
+    now = now.replace(microsecond=0)
+
+    start_obj = _parse_date(settings["raw_start"])
+    end_obj = _parse_date(settings["raw_end"])
+    grace_days = max(0, int(cint(settings["raw_grace"] or 0)))
+
+    # If start_date is set in the future, the new cycle has not started yet (not expired)
+    if start_obj and start_obj > now.date():
+        return {
+            "mode": "normal",
+            "seconds_left": 0,
+            "notification_text": settings["notification_text"],
+            "banner_image": settings["banner_image"],
+            "start_date": start_obj.isoformat(),
+            "end_date": end_obj.isoformat() if end_obj else None,
+            "grace_days": grace_days,
+            "grace_end_date": (end_obj + timedelta(days=grace_days)).isoformat() if end_obj else None,
+        }
+
+    if not end_obj:
+        return None
+
+    # Use midnight boundary (matches Frappe get_datetime(Date) from the working app):
+    # - When grace_days == 0 and today >= end_date: immediately expired & users disabled.
+    # - When grace_days > 0: grace period runs for grace_days after end_date 00:00:00.
+    end_dt = datetime.combine(end_obj, time.min)
+    grace_end_dt = end_dt + timedelta(days=grace_days)
+
+    seconds_left = (end_dt - now).total_seconds()
+    grace_seconds_left = (grace_end_dt - now).total_seconds()
+
+    if seconds_left > 3 * 86400:
+        mode = "normal"
+    elif seconds_left > 0:
+        mode = "warning"
+    elif grace_days > 0 and grace_seconds_left > 0:
+        mode = "grace"
+        seconds_left = grace_seconds_left
+    else:
+        mode = "expired"
+        seconds_left = 0
+
+    return {
+        "mode": mode,
+        "seconds_left": int(max(0, seconds_left)),
+        "notification_text": settings["notification_text"],
+        "banner_image": settings["banner_image"],
+        "start_date": start_obj.isoformat() if start_obj else None,
+        "end_date": end_obj.isoformat(),
+        "grace_days": grace_days,
+        "grace_end_date": (end_obj + timedelta(days=grace_days)).isoformat(),
+    }
+
+
+def _get_billing_status(doc=None):
     """
-    Internal helper — reads tabSingles directly (works across both working-copy
-    and migrated schemas) and returns a dict with mode and seconds_left.
+    Internal helper — returns a dict with mode and seconds_left.
     Modes: 'normal' | 'warning' | 'grace' | 'expired'
     Returns None if billing tracking is explicitly disabled or not configured.
     """
     try:
         if not _is_db_ready():
             return None
-
-        singles = frappe.db.get_singles_dict("Billing App Settings") or {}
-
-        meta = None
-        try:
-            meta = frappe.get_meta("Billing App Settings")
-        except Exception:
-            meta = None
-
-        has_legacy_fields = bool(meta and meta.has_field("billing_end_date"))
-        has_new_fields = bool(meta and meta.has_field("end_date"))
-
-        if has_legacy_fields or not has_new_fields:
-            raw_enabled = singles.get("is_enabled")
-            if raw_enabled in (0, "0", False, "false", "False"):
-                return None
-            raw_end = singles.get("billing_end_date") or singles.get("end_date")
-            raw_grace = singles.get("grace_period_days")
-            if raw_grace in (None, ""):
-                raw_grace = singles.get("grace_days")
-        else:
-            raw_end = singles.get("end_date") or singles.get("billing_end_date")
-            raw_grace = singles.get("grace_days")
-            if raw_grace in (None, ""):
-                raw_grace = singles.get("grace_period_days")
-
-        end_obj = _parse_date(raw_end)
-        if not end_obj:
-            return None
-
-        grace_days = max(0, int(cint(raw_grace or 0)))
-
-        now = now_datetime()
-        if getattr(now, "tzinfo", None) is not None:
-            now = now.replace(tzinfo=None)
-        now = now.replace(microsecond=0)
-
-        end_dt = datetime.combine(end_obj, time(23, 59, 59))
-        grace_end_dt = datetime.combine(end_obj + timedelta(days=grace_days), time(23, 59, 59))
-
-        seconds_left = (end_dt - now).total_seconds()
-        grace_seconds_left = (grace_end_dt - now).total_seconds()
-
-        if seconds_left > 3 * 86400:
-            mode = "normal"
-        elif seconds_left > 0:
-            mode = "warning"
-        elif grace_seconds_left > 0:
-            mode = "grace"
-            seconds_left = grace_seconds_left
-        else:
-            mode = "expired"
-            seconds_left = 0
-
-        notification_text = str(
-            singles.get("notification_text")
-            or singles.get("popup_message")
-            or ""
-        ).strip() or "Your subscription renewal is due."
-        banner_image = str(
-            singles.get("banner_image")
-            or singles.get("logo")
-            or ""
-        ).strip() or None
-
-        return {
-            "mode": mode,
-            "seconds_left": int(max(0, seconds_left)),
-            "notification_text": notification_text,
-            "banner_image": banner_image,
-            "end_date": end_obj.isoformat(),
-            "grace_end_date": (end_obj + timedelta(days=grace_days)).isoformat(),
-        }
+        settings = _read_settings_fields(doc=doc)
+        return _evaluate_billing_window(settings)
     except Exception:
         frappe.log_error(title="Billing App Status Error", message=frappe.get_traceback())
         return None
@@ -304,22 +403,22 @@ def _get_billing_status():
 
 # ── Automatic User Disable / Re-Enable Sync ───────────────────────────────────
 
-def sync_users_billing_lock(commit=True):
+def sync_users_billing_lock(commit=True, doc=None, recover_from_renewal=False):
     """
     Idempotently sync user enabled status with live billing state:
-    - When grace period has ended (mode == 'expired'):
+    - When grace period has ended (mode == 'expired', including when grace_days == 0):
       Disable ALL enabled users EXCEPT Administrator and Guest, record them in
-      tabSingles ('_billing_disabled_users'), and terminate their active sessions.
-    - When start/end dates are renewed, grace period is extended, or billing is disabled
-      (mode != 'expired'):
+      tabSingles under 'Billing App Lock State', and terminate their active sessions.
+    - When start/end dates are set for the future, grace period is extended, or
+      billing is disabled (mode != 'expired'):
       Re-enable all users previously disabled by billing_app (leaving already-disabled
-      users untouched) and clear '_billing_disabled_users'.
+      users untouched) and clear 'Billing App Lock State'.
     """
     try:
         if getattr(frappe.flags, "read_only", False) or not _is_db_ready(require_user_table=True):
             return {"action": "skipped", "mode": None, "count": 0}
 
-        status = _get_billing_status()
+        status = _get_billing_status(doc=doc)
         mode = status["mode"] if status else "disabled"
 
         if mode == "expired":
@@ -327,12 +426,16 @@ def sync_users_billing_lock(commit=True):
                 "SELECT name FROM `tabUser` WHERE enabled = 1 AND name NOT IN ('Administrator', 'Guest')"
             )
             to_disable = [r[0] for r in rows if r and r[0] and r[0] not in PROTECTED_USERS]
+            existing = _get_stored_disabled_users()
             if not to_disable:
+                if existing and not _is_lock_active():
+                    _save_stored_disabled_users(existing, lock_active=True)
+                    if commit:
+                        frappe.db.commit()
                 return {"action": "noop", "mode": mode, "count": 0}
 
-            existing = _get_stored_disabled_users()
             merged = sorted(set(existing) | set(to_disable))
-            _save_stored_disabled_users(merged)
+            _save_stored_disabled_users(merged, lock_active=True)
 
             for user in to_disable:
                 frappe.db.sql("UPDATE `tabUser` SET enabled = 0 WHERE name = %s", (user,))
@@ -344,9 +447,19 @@ def sync_users_billing_lock(commit=True):
 
             return {"action": "disabled", "mode": mode, "count": len(to_disable)}
 
-        # Not expired (renewed start/end date, extended grace period, or billing disabled)
+        # Not expired (future start/end date, extended grace period, or billing disabled)
         stored = _get_stored_disabled_users()
-        if not stored:
+        lock_active = _is_lock_active()
+
+        # One-time recovery if a site expired on an older version whose _billing_disabled_users
+        # row was wiped by Billing App Settings save before Billing App Lock State existed.
+        if not stored and recover_from_renewal:
+            rows = frappe.db.sql(
+                "SELECT name FROM `tabUser` WHERE enabled = 0 AND name NOT IN ('Administrator', 'Guest')"
+            )
+            stored = [r[0] for r in rows if r and r[0] and r[0] not in PROTECTED_USERS]
+
+        if not stored and not lock_active:
             return {"action": "noop", "mode": mode, "count": 0}
 
         re_enabled = []
@@ -360,12 +473,9 @@ def sync_users_billing_lock(commit=True):
             if exists:
                 frappe.db.sql("UPDATE `tabUser` SET enabled = 1 WHERE name = %s", (user,))
                 re_enabled.append(user)
-                try:
-                    frappe.clear_cache(user=user)
-                except Exception:
-                    pass
+                _clear_user_cache(user)
 
-        _save_stored_disabled_users([])
+        _save_stored_disabled_users([], lock_active=False)
 
         if commit:
             frappe.db.commit()
@@ -376,13 +486,34 @@ def sync_users_billing_lock(commit=True):
         return {"action": "error", "mode": None, "count": 0}
 
 
+def restore_disabled_users():
+    """Admin utility to re-enable non-Administrator disabled users when subscription is not expired."""
+    if not _is_db_ready(require_user_table=True):
+        return {"action": "skipped", "count": 0}
+    status = _get_billing_status()
+    if status and status["mode"] == "expired":
+        return {"action": "blocked_expired", "mode": "expired", "count": 0}
+    return sync_users_billing_lock(commit=True, recover_from_renewal=True)
+
+
 def on_billing_settings_update(doc=None, method=None):
     """Fired when Administrator saves Billing App Settings (date renewal / grace extension)."""
     try:
         frappe.clear_document_cache("Billing App Settings", "Billing App Settings")
     except Exception:
         pass
-    sync_users_billing_lock(commit=False)
+
+    recover = False
+    try:
+        prev_doc = doc.get_doc_before_save() if doc and hasattr(doc, "get_doc_before_save") else None
+        if prev_doc:
+            prev_status = _get_billing_status(doc=prev_doc)
+            if prev_status and prev_status["mode"] == "expired":
+                recover = True
+    except Exception:
+        pass
+
+    sync_users_billing_lock(commit=False, doc=doc, recover_from_renewal=recover)
 
 
 # ── on_login hook ─────────────────────────────────────────────────────────────
@@ -518,7 +649,9 @@ def get_billing_state():
             "seconds_left": status["seconds_left"],
             "notification_text": status["notification_text"],
             "banner_image": status["banner_image"],
+            "start_date": status.get("start_date"),
             "end_date": status.get("end_date"),
+            "grace_days": status.get("grace_days"),
             "grace_end_date": status.get("grace_end_date"),
         }
 
