@@ -49,10 +49,10 @@ def get_context(context):
             context.mode = "expired"
             context.seconds_left = 0
 
-        # Hard block for fully expired non-admin users
+        # Hard block for fully expired non-Administrator users
         user = frappe.session.user
         if context.mode == "expired":
-            if user != "Administrator" and "System Manager" not in frappe.get_roles(user):
+            if user != "Administrator":
                 # Keep them on this page — do not allow further navigation.
                 context.access_blocked = True
 

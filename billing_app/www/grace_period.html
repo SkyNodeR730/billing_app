@@ -492,14 +492,14 @@ html, body {
     const sub = document.querySelector('.welcome-sub');
     const cdTitle = document.querySelector('.cd-title');
     if (title) title.textContent = 'Subscription Expired';
-    if (sub) sub.textContent = 'Grace period has ended. Please contact the administrator.';
+    if (sub) sub.textContent = 'Grace period has ended. Only Administrator can log in.';
     if (cdTitle) cdTitle.textContent = 'Status';
 
-    // Disable the login form
+    // Keep Sign In enabled so Administrator can still log in
     const signinBtn = document.getElementById('signin-btn');
     if (signinBtn) {
-      signinBtn.disabled = true;
-      signinBtn.textContent = 'Access Suspended';
+      signinBtn.disabled = false;
+      signinBtn.textContent = 'Administrator Login';
     }
   }
 
@@ -575,32 +575,31 @@ html, body {
 
       const data = await response.json().catch(() => ({}));
 
+      if (response.status === 403 || data.billing_locked) {
+        showAlert(data.message || 'Your subscription grace period has expired. Only Administrator can log in.', 'error');
+        signinBtn.disabled = false;
+        signinBtn.textContent = originalText;
+        return;
+      }
+
       if (response.ok && (data.message === 'Logged In' || data.home_page || data.full_name)) {
-        // Validate if user is admin
-        const checkRes = await fetch('/api/method/frappe.auth.get_logged_user');
-        const checkData = await checkRes.json();
-        
-        // We check roles on the backend just to be safe, but we can do a standard redirect to /app
-        // The backend `check_subscription_on_login` and `intercept_web_request` will block non-admins naturally.
-        // But let's check roles to provide a frontend alert immediately if they are not admin.
-        const roleRes = await fetch('/api/method/frappe.client.get_value', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'X-Frappe-CSRF-Token': getCSRFToken(),
-              'Accept': 'application/json'
-            },
-            body: new URLSearchParams({ doctype: 'Has Role', filters: JSON.stringify({parent: email, role: 'System Manager'}), fieldname: 'name' })
+        // Strictly allow only Administrator (handles both username and Administrator email)
+        const checkRes = await fetch('/api/method/frappe.auth.get_logged_user', {
+          credentials: 'include',
+          cache: 'no-store'
         });
-        const roleData = await roleRes.json();
-        
-        if (email !== 'Administrator' && (!roleData.message || !roleData.message.name)) {
-            // Log out the unauthorized user
-            await fetch('/api/method/logout');
-            throw new Error('Only System Administrators can access this portal during the grace period.');
+        const checkData = await checkRes.json().catch(() => ({}));
+
+        if (checkData.message !== 'Administrator') {
+            await fetch('/api/method/logout', {
+              method: 'POST',
+              headers: { 'X-Frappe-CSRF-Token': getCSRFToken() },
+              credentials: 'include'
+            });
+            throw new Error('Your subscription grace period has expired. Only Administrator can log in.');
         }
 
-        showAlert('Admin verified. Redirecting...', 'success');
+        showAlert('Administrator verified. Redirecting...', 'success');
         setTimeout(() => { window.location.href = data.home_page || '/app'; }, 700);
       } else {
         throw new Error(data.message || 'Invalid login credentials');

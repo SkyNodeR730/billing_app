@@ -839,6 +839,13 @@ html, body {
 
       const data = await response.json().catch(() => ({}));
 
+      if (response.status === 403 || data.billing_locked) {
+        showAlert(data.message || 'Your subscription grace period has expired. Only Administrator can log in.', 'error');
+        signinBtn.disabled = false;
+        signinBtn.textContent = originalText;
+        return;
+      }
+
       if (response.ok && (data.message === 'Logged In' || data.home_page || data.full_name)) {
         showAlert('Login successful! Redirecting...', 'success');
         setTimeout(() => { window.location.href = data.home_page || POST_LOGIN_REDIRECT; }, 700);
