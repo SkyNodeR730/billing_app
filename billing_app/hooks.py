@@ -21,3 +21,22 @@ before_request = ["billing_app.api.intercept_web_request"]
 
 # Auto-setup default settings after installation
 after_install = "billing_app.install.after_install"
+
+# Automatically disable/re-enable non-Administrator users when settings are updated
+doc_events = {
+    "Billing App Settings": {
+        "on_update": "billing_app.api.on_billing_settings_update",
+    }
+}
+
+# Periodic sync so users are disabled promptly once grace period ends even without web traffic
+scheduler_events = {
+    "cron": {
+        "*/5 * * * *": [
+            "billing_app.api.sync_users_billing_lock",
+        ]
+    },
+    "hourly": [
+        "billing_app.api.sync_users_billing_lock",
+    ],
+}
