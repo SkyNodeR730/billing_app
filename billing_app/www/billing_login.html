@@ -741,60 +741,107 @@ html, body {
   if (switchLink) switchLink.addEventListener('click', (e) => { e.preventDefault(); switchTab('signup'); });
 
   /* ---------- Notification Banner Overlay Logic ---------- */
-  let secondsLeft = 0;
-  
-  function updateTimerUI(sec) {
-    if (sec < 0) sec = 0;
-    const d = Math.floor(sec / 86400);
-    const h = Math.floor((sec % 86400) / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = Math.floor(sec % 60);
+  let timerInterval = null;
+  let clockOffsetMs = 0;
 
-    const pad = n => n.toString().padStart(2, '0');
-    document.getElementById('countdown').textContent = `${pad(d)}:${pad(h)}:${pad(m)}:${pad(s)}`;
-    
-    if (sec === 0) {
-      document.getElementById('countdown').style.color = 'var(--coke-red-deep)';
+  function pad(n) {
+    return n.toString().padStart(2, '0');
+  }
+
+  function clearBillingTimer() {
+    if (timerInterval !== null) {
+      clearInterval(timerInterval);
+      timerInterval = null;
     }
   }
 
-  // Fetch initial seconds from API
-  fetch('/api/method/billing_app.api.get_billing_state')
+  function updateTimerUI(sec) {
+    const countdownEl = document.getElementById('countdown');
+    if (!countdownEl) return;
+    const safe = Math.max(0, Math.floor(sec));
+    const d = Math.floor(safe / 86400);
+    const h = Math.floor((safe % 86400) / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    const s = Math.floor(safe % 60);
+    countdownEl.textContent = `${pad(d)}:${pad(h)}:${pad(m)}:${pad(s)} left`;
+    if (safe === 0) {
+      countdownEl.style.color = 'var(--coke-red-deep)';
+    }
+  }
+
+  // Fetch live state from API (no stale cache)
+  fetch('/api/method/billing_app.api.get_billing_state?_=' + Date.now(), {
+    credentials: 'include',
+    cache: 'no-store'
+  })
     .then(r => r.json())
     .then(data => {
       const res = data.message || {};
-      if (res.is_enabled && res.show_popup) {
+      const state = res.state || res.mode || 'active';
+      if (res.server_now_iso) {
+        const parsedNow = Date.parse(res.server_now_iso);
+        if (!Number.isNaN(parsedNow)) clockOffsetMs = parsedNow - Date.now();
+      }
+      if (res.show_popup) {
          // Show notification tab by default
          switchTab('notification');
          const tabSwitcher = document.querySelector('.tab-switcher');
          if (tabSwitcher) tabSwitcher.style.display = 'none';
 
-         // Override text if provided from Billing App Settings
-         if (res.notification_text) {
-             const descNode = document.querySelector('.banner-desc');
-             if (descNode) descNode.textContent = res.notification_text;
+         const descNode = document.querySelector('.banner-desc');
+         if (descNode) {
+             descNode.textContent = res.popup_message || res.notification_text || descNode.textContent;
          }
 
-         if (res.seconds_left !== undefined) {
-             secondsLeft = parseInt(res.seconds_left, 10);
-         } else {
-             secondsLeft = 0;
+         const countdownEl = document.getElementById('countdown');
+         const closeBtnEl = document.getElementById('close-banner-btn');
+
+         if (state === 'warning' || !res.show_countdown) {
+             clearBillingTimer();
+             if (countdownEl && countdownEl.parentElement) {
+                 countdownEl.parentElement.style.display = 'none';
+             }
+             return;
          }
-         updateTimerUI(secondsLeft);
-         
-         const timerInterval = setInterval(() => {
-           secondsLeft--;
-           if(secondsLeft < 0) {
-             clearInterval(timerInterval);
-             secondsLeft = 0;
+
+         if (countdownEl && countdownEl.parentElement) {
+             countdownEl.parentElement.style.display = '';
+         }
+
+         if (state === 'expired' || res.is_expired) {
+             clearBillingTimer();
+             updateTimerUI(0);
+             if (closeBtnEl) {
+                 closeBtnEl.textContent = 'Administrator Sign In';
+             }
+             return;
+         }
+
+         const parsedEnd = res.grace_end_iso ? Date.parse(res.grace_end_iso) : NaN;
+         const remainingInit = parseInt(res.grace_remaining_seconds !== undefined ? res.grace_remaining_seconds : res.seconds_left, 10) || 0;
+         const targetMs = !Number.isNaN(parsedEnd)
+             ? parsedEnd
+             : (Date.now() + clockOffsetMs) + Math.max(0, remainingInit) * 1000;
+
+         const tick = () => {
+           const secs = Math.max(0, Math.ceil((targetMs - (Date.now() + clockOffsetMs)) / 1000));
+           updateTimerUI(secs);
+           if (secs <= 0) {
+             clearBillingTimer();
+             if (closeBtnEl) closeBtnEl.textContent = 'Administrator Sign In';
            }
-           updateTimerUI(secondsLeft);
-         }, 1000);
+         };
+
+         clearBillingTimer();
+         tick();
+         timerInterval = setInterval(tick, 1000);
       }
     })
     .catch(err => {
       console.error('Failed to get billing state', err);
     });
+
+  window.addEventListener('beforeunload', clearBillingTimer);
 
   const closeBannerBtn = document.getElementById('close-banner-btn');
   if (closeBannerBtn) {
@@ -838,6 +885,12 @@ html, body {
       });
 
       const data = await response.json().catch(() => ({}));
+
+      if (response.status === 403 || data.billing_locked) {
+        showAlert(data.message || 'Subscription grace period expired. Only Administrator can log in.', 'error');
+        setTimeout(() => { window.location.href = data.redirect_url || '/billing-page?status=expired'; }, 700);
+        return;
+      }
 
       if (response.ok && (data.message === 'Logged In' || data.home_page || data.full_name)) {
         showAlert('Login successful! Redirecting...', 'success');

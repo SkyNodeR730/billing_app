@@ -1,11 +1,15 @@
 from datetime import date, datetime, time, timedelta
+import json
 
 import frappe
 from frappe.utils import cint, get_datetime, getdate, now_datetime
 
-WARNING_DAYS = 3
+WARNING_DAYS = 2
 REDIRECT_URL = "/billing-page"
-DEFAULT_MESSAGE = "Your subscription renewal is due."
+DEFAULT_LOGO_URL = "/assets/billing_app/images/billing_logo.png"
+DEFAULT_WARNING_TITLE = "Subscription Expiring Soon"
+DEFAULT_WARNING_MESSAGE = "Subscription notice: please review your billing status."
+DEFAULT_MESSAGE = "Subscription notice: please review your billing status."
 LOCKED_MESSAGE = "Subscription grace period expired. Only Administrator can log in."
 
 _DATE_FORMATS = (
@@ -17,7 +21,6 @@ _DATE_FORMATS = (
     "%d/%m/%y",
 )
 
-# Paths exempt from active-session redirect enforcement
 BYPASS_EXACT = frozenset({
     "/login",
     "/logout",
@@ -31,17 +34,17 @@ BYPASS_EXACT = frozenset({
 })
 
 BYPASS_PREFIXES = (
-    "/billing-page",
-    "/billing_login",
-    "/grace_period",
     "/assets/",
     "/files/",
     "/private/files/",
+    "/billing-page",
+    "/billing_login",
+    "/grace_period",
 )
 
 
 def _is_system_ready():
-    """Return True only when database and tabSingles exist and install/migrate is inactive."""
+    """Return True only when database and tabSingles exist and setup/migrate is inactive."""
     if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
         return False
     if not getattr(frappe, "db", None):
@@ -52,7 +55,7 @@ def _is_system_ready():
 
 
 def _parse_date(value):
-    """Parse date, datetime, YYYY-MM-DD, DD-MM-YYYY, or DD-MM-YY safely into datetime.date."""
+    """Parse date, datetime, YYYY-MM-DD, DD-MM-YY, or DD-MM-YYYY safely into datetime.date."""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, datetime):
@@ -95,19 +98,27 @@ def _parse_date(value):
 
 
 def _to_naive_now():
-    """Return site-timezone current datetime as a naive whole-second datetime."""
+    """Return naive whole-second server datetime in the site timezone."""
     now = now_datetime()
     if getattr(now, "tzinfo", None) is not None:
         now = now.replace(tzinfo=None)
     return now.replace(microsecond=0)
 
 
-def _first_non_blank(mapping, *keys):
-    for key in keys:
-        val = mapping.get(key)
-        if val is not None and str(val).strip() != "":
-            return val
-    return None
+def _to_site_iso(dt_value):
+    """Format naive site-timezone datetime as ISO-8601 with site timezone offset."""
+    if dt_value is None:
+        return None
+    dt = dt_value.replace(microsecond=0)
+    try:
+        tz_name = frappe.utils.get_system_timezone() if hasattr(frappe.utils, "get_system_timezone") else None
+        if tz_name:
+            from zoneinfo import ZoneInfo
+
+            return dt.replace(tzinfo=ZoneInfo(tz_name)).isoformat(timespec="seconds")
+    except Exception:
+        pass
+    return dt.isoformat(timespec="seconds")
 
 
 def _is_admin_identifier(usr):
@@ -169,7 +180,7 @@ def _is_api_request(path):
 
 
 def _raise_locked_auth_error():
-    """Raise HTTP 403 AuthenticationError with redirect_url without creating a session."""
+    """Raise HTTP 403 AuthenticationError without creating a session cookie."""
     frappe.local.response["http_status_code"] = 403
     frappe.local.response["billing_locked"] = True
     frappe.local.response["redirect_url"] = REDIRECT_URL
@@ -178,75 +189,128 @@ def _raise_locked_auth_error():
     raise err
 
 
-def _get_billing_status():
-    """
-    Evaluate billing state dynamically from tabSingles.
-    States: 'active' | 'warning' | 'grace' | 'expired'
-    """
-    if not _is_system_ready():
-        return None
+def has_billing_settings_permission(doc=None, ptype="read", user=None):
+    """Allow only Administrator to view or modify Billing App Settings."""
+    target_user = user or (getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None)
+    return target_user == "Administrator"
 
+
+def _compute_billing_status():
+    """Read exact Billing App Settings fields from tabSingles and compute live state."""
     singles = frappe.db.get_singles_dict("Billing App Settings") or {}
-    if not singles:
-        return None
+    now = _to_naive_now()
+    server_now_iso = _to_site_iso(now)
 
-    raw_enabled = singles.get("is_enabled")
-    is_enabled = True if raw_enabled is None or str(raw_enabled).strip() == "" else bool(cint(raw_enabled))
-    if not is_enabled:
-        return None
+    logo_url = str(singles.get("logo") or "").strip() or DEFAULT_LOGO_URL
+    warning_title = str(singles.get("warning_title") or "").strip() or DEFAULT_WARNING_TITLE
+    warning_message = str(singles.get("warning_message") or "").strip() or DEFAULT_WARNING_MESSAGE
+    notification_text = str(singles.get("notification_text") or "").strip() or DEFAULT_MESSAGE
 
-    raw_end = _first_non_blank(singles, "billing_end_date", "end_date")
-    if raw_end is None:
-        return None
+    raw_start = singles.get("start_date")
+    raw_end = singles.get("end_date")
+    raw_grace = singles.get("grace_days")
+
+    start_obj = _parse_date(raw_start)
+    start_str = start_obj.isoformat() if start_obj else None
+
+    if raw_end is None or str(raw_end).strip() == "":
+        return {
+            "state": "active",
+            "mode": "active",
+            "show_popup": False,
+            "show_countdown": False,
+            "block_non_admin_login": False,
+            "is_expired": False,
+            "grace_remaining_seconds": 0,
+            "seconds_left": 0,
+            "start_date": start_str,
+            "end_date": None,
+            "grace_days": max(0, int(cint(raw_grace or 0))),
+            "grace_end_date": None,
+            "cycle_key": f"{start_str or ''}:",
+            "server_now_iso": server_now_iso,
+            "grace_end_iso": None,
+            "popup_title": warning_title,
+            "popup_message": "",
+            "notification_text": notification_text,
+            "logo_url": logo_url,
+            "redirect_url": REDIRECT_URL,
+        }
+
     end_obj = _parse_date(raw_end)
     if not end_obj:
-        raise ValueError(f"Unparseable billing end date in Billing App Settings: {raw_end!r}")
+        raise ValueError(f"Unparseable end_date in Billing App Settings: {raw_end!r}")
 
-    raw_grace = _first_non_blank(singles, "grace_period_days", "grace_days")
     grace_days = max(0, int(cint(raw_grace or 0)))
-
-    now = _to_naive_now()
+    warning_start = datetime.combine(end_obj - timedelta(days=WARNING_DAYS), time.min)
     end_dt = datetime.combine(end_obj, time(23, 59, 59))
-    grace_end = datetime.combine(end_obj + timedelta(days=grace_days), time(23, 59, 59))
+    grace_end_obj = end_obj + timedelta(days=grace_days)
+    grace_end = datetime.combine(grace_end_obj, time(23, 59, 59))
 
-    seconds_to_end = (end_dt - now).total_seconds()
-    seconds_to_grace_end = (grace_end - now).total_seconds()
+    end_str = end_obj.isoformat()
+    grace_end_iso = _to_site_iso(grace_end)
+    cycle_key = f"{start_str or ''}:{end_str}"
 
-    if seconds_to_end > WARNING_DAYS * 86400:
+    if now < warning_start:
         state = "active"
-        seconds_left = 0
-    elif seconds_to_end >= 0:
+        show_popup = False
+        show_countdown = False
+        block_non_admin_login = False
+        grace_remaining_seconds = 0
+        popup_title = "Subscription Status"
+        popup_message = ""
+    elif now <= end_dt:
         state = "warning"
-        seconds_left = seconds_to_end
-    elif seconds_to_grace_end >= 0:
+        show_popup = True
+        show_countdown = False
+        block_non_admin_login = False
+        grace_remaining_seconds = 0
+        popup_title = warning_title
+        popup_message = warning_message
+    elif now <= grace_end:
         state = "grace"
-        seconds_left = seconds_to_grace_end
+        show_popup = True
+        show_countdown = True
+        block_non_admin_login = False
+        grace_remaining_seconds = max(0, int((grace_end - now).total_seconds()))
+        popup_title = "Grace Period Active"
+        popup_message = notification_text
     else:
         state = "expired"
-        seconds_left = 0
-
-    notification_text = str(
-        _first_non_blank(singles, "notification_text", "popup_message")
-        or (LOCKED_MESSAGE if state == "expired" else DEFAULT_MESSAGE)
-    ).strip()
-    banner_image = _first_non_blank(singles, "banner_image", "logo")
-    if banner_image is not None:
-        banner_image = str(banner_image).strip() or None
+        show_popup = True
+        show_countdown = True
+        block_non_admin_login = True
+        grace_remaining_seconds = 0
+        popup_title = "Subscription Expired"
+        popup_message = str(singles.get("notification_text") or "").strip() or LOCKED_MESSAGE
+        notification_text = popup_message
 
     return {
         "state": state,
         "mode": state,
+        "show_popup": show_popup,
+        "show_countdown": show_countdown,
+        "block_non_admin_login": block_non_admin_login,
         "is_expired": state == "expired",
-        "block_non_admin_login": state == "expired",
-        "seconds_left": int(max(0, seconds_left)),
+        "grace_remaining_seconds": grace_remaining_seconds,
+        "seconds_left": grace_remaining_seconds,
+        "start_date": start_str,
+        "end_date": end_str,
+        "grace_days": grace_days,
+        "grace_end_date": grace_end_obj.isoformat(),
+        "cycle_key": cycle_key,
+        "server_now_iso": server_now_iso,
+        "grace_end_iso": grace_end_iso,
+        "popup_title": popup_title,
+        "popup_message": popup_message,
         "notification_text": notification_text,
-        "banner_image": banner_image,
+        "logo_url": logo_url,
         "redirect_url": REDIRECT_URL,
     }
 
 
 def _is_expired_now():
-    """Return True strictly when live get_billing_state() evaluates to state == 'expired'."""
+    """Evaluate live get_billing_state() directly so hooks never trust stale flags."""
     if not _is_system_ready():
         return False
     live = get_billing_state()
@@ -258,7 +322,7 @@ def _is_expired_now():
 # ── Layer 2: on_login hook ────────────────────────────────────────────────────
 
 def validate_login_access(login_manager=None):
-    """Reject all non-Administrator logins when live billing state == 'expired'."""
+    """Reject all non-Administrator logins when live state == 'expired'."""
     try:
         if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
             return
@@ -295,13 +359,10 @@ def validate_login_access(login_manager=None):
         raise
 
 
-check_subscription_on_login = validate_login_access
-
-
 # ── Layer 1: before_request hook ──────────────────────────────────────────────
 
 def enforce_subscription_redirect():
-    """Block non-Administrator POST /api/method/login and redirect active sessions when expired."""
+    """Block non-Administrator POST /api/method/login and redirect expired sessions."""
     try:
         if getattr(frappe.flags, "in_install", False) or getattr(frappe.flags, "in_migrate", False):
             return
@@ -313,9 +374,9 @@ def enforce_subscription_redirect():
         method = (frappe.request.method or "").upper()
         cmd, usr = _extract_login_payload()
 
-        # Layer 1: Pre-auth intercept before LoginManager runs (never creates a session cookie)
+        # Layer 1: Pre-auth intercept before LoginManager creates a session
         if method == "POST" and (normalized_path == "/api/method/login" or cmd == "login"):
-            if usr is not None and not _is_admin_identifier(usr) and _is_expired_now():
+            if not _is_admin_identifier(usr) and _is_expired_now():
                 _raise_locked_auth_error()
             return
 
@@ -348,79 +409,80 @@ def enforce_subscription_redirect():
             pass
 
 
-intercept_web_request = enforce_subscription_redirect
-
-
-# ── Public API ────────────────────────────────────────────────────────────────
-
 @frappe.whitelist(allow_guest=True)
 def get_billing_state():
-    """Return live date-driven billing state and log unexpected errors via frappe.log_error."""
+    """Single source of truth returning live billing state, logo_url, and ISO timestamps."""
     user = getattr(frappe.session, "user", None) if getattr(frappe, "session", None) else None
     is_admin = _is_admin_identifier(user)
     is_guest = not user or user == "Guest"
 
     if not _is_system_ready():
         return {
-            "is_enabled": False,
-            "show_popup": False,
             "state": "unconfigured",
             "mode": "unconfigured",
-            "is_expired": False,
+            "show_popup": False,
+            "show_countdown": False,
             "block_non_admin_login": False,
+            "is_expired": False,
+            "grace_remaining_seconds": 0,
             "seconds_left": 0,
+            "logo_url": DEFAULT_LOGO_URL,
+            "server_now_iso": None,
+            "grace_end_iso": None,
             "is_admin": is_admin,
             "is_guest": is_guest,
             "redirect_url": REDIRECT_URL,
         }
 
     try:
-        status = _get_billing_status()
-        if not status:
-            return {
-                "is_enabled": False,
-                "show_popup": False,
-                "state": "active",
-                "mode": "active",
-                "is_expired": False,
-                "block_non_admin_login": False,
-                "seconds_left": 0,
-                "is_admin": is_admin,
-                "is_guest": is_guest,
-                "redirect_url": REDIRECT_URL,
-            }
-
-        state = status["state"]
-        show_popup = state in ("warning", "grace", "expired")
-
-        return {
-            "is_enabled": True,
-            "show_popup": show_popup,
-            "state": state,
-            "mode": state,
-            "is_expired": status["is_expired"],
-            "block_non_admin_login": status["block_non_admin_login"],
-            "seconds_left": status["seconds_left"],
-            "notification_text": status["notification_text"],
-            "banner_image": status["banner_image"],
-            "is_admin": is_admin,
-            "is_guest": is_guest,
-            "redirect_url": REDIRECT_URL,
-        }
+        status = _compute_billing_status()
+        status["is_admin"] = is_admin
+        status["is_guest"] = is_guest
+        return status
     except Exception:
         try:
             frappe.log_error(title="billing_app.get_billing_state", message=frappe.get_traceback())
         except Exception:
             pass
         return {
-            "is_enabled": False,
-            "show_popup": False,
             "state": "error",
             "mode": "error",
-            "is_expired": False,
-            "block_non_admin_login": False,
             "error": True,
+            "show_popup": False,
+            "show_countdown": False,
+            "block_non_admin_login": False,
+            "is_expired": False,
+            "grace_remaining_seconds": 0,
+            "seconds_left": 0,
+            "logo_url": DEFAULT_LOGO_URL,
+            "server_now_iso": None,
+            "grace_end_iso": None,
             "is_admin": is_admin,
             "is_guest": is_guest,
             "redirect_url": REDIRECT_URL,
         }
+
+
+def inject_billing_website_context(context):
+    """Inject live billing state into website and /login Jinja context."""
+    try:
+        if not _is_system_ready():
+            return
+        payload = get_billing_state()
+        context["billing_state"] = payload
+        safe_json = json.dumps(payload).replace("</", "<\\/")
+        existing_head = context.get("head_html") or ""
+        snippet = f"<script>window.__BILLING_STATE__ = {safe_json};</script>"
+        if "window.__BILLING_STATE__" not in existing_head:
+            context["head_html"] = f"{existing_head}\n{snippet}" if existing_head else snippet
+    except Exception:
+        try:
+            frappe.log_error(title="billing_app.inject_billing_website_context", message=frappe.get_traceback())
+        except Exception:
+            pass
+
+
+# Backwards-compatible aliases during bench migrate / cached hook transitions
+check_subscription_on_login = validate_login_access
+intercept_web_request = enforce_subscription_redirect
+_get_billing_status = _compute_billing_status
